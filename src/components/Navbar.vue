@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, type FunctionalComponent } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import logo from "@/assets/logo.png";
@@ -13,17 +13,28 @@ import { useManualProgramDialog } from "@/composables/useManualProgramDialog";
 import { useMemoInternalDialog } from "@/composables/useMemoInternalDialog";
 import { useDisplay } from "vuetify";
 
+import IconClipboardList from "~icons/tabler/clipboard-list";
+import IconReceipt from "~icons/tabler/receipt";
+import IconBuildingStore from "~icons/tabler/building-store";
+import IconWallet from "~icons/tabler/wallet";
+import IconBuildingWarehouse from "~icons/tabler/building-warehouse";
+import IconReportAnalytics from "~icons/tabler/report-analytics";
+import IconTool from "~icons/tabler/tool";
+import IconBrandWhatsapp from "~icons/tabler/brand-whatsapp";
+import IconLock from "~icons/tabler/lock";
+import IconLogout from "~icons/tabler/logout";
+import IconChevronDown from "~icons/tabler/chevron-down";
+import IconMenu2 from "~icons/tabler/menu-2";
+
 interface NavSection {
   title: string;
-  icon: string;
   items: NavItem[];
 }
 
 interface NavItem {
-  title?: string; // UBAH INI: Tambahkan '?' agar opsional
-  icon?: string;
+  title?: string;
   to?: string;
-  divider?: boolean; // Dibutuhkan untuk objek { divider: true }
+  divider?: boolean;
   onClick?: () => void;
   badgeKey?: string;
   items?: NavItem[];
@@ -36,7 +47,7 @@ interface NavItem {
 // Stores and composables
 const authStore = useAuthStore();
 const router = useRouter();
-const route = useRoute();
+const currentRoute = useRoute();
 const logoSrc = computed<string | null>(() => {
   const kode = authStore.userCabang;
   if (kode === "SL1") return null; // Store Sale: tanpa logo sama sekali
@@ -69,7 +80,9 @@ const hasOperasionalNotif = computed(() => {
   return n.sj > 0 || n.mutasi > 0 || n.retur > 0 || n.pinjam > 0;
 });
 // Navbar transparan di atas banner Home (hanya saat login dan belum di-scroll)
-const overHero = computed(() => route.path === "/" && authStore.isAuthenticated && !scrolled.value);
+const overHero = computed(
+  () => currentRoute.path === "/" && authStore.isAuthenticated && !scrolled.value
+);
 const userInitial = computed(() => (authStore.userName || "?").charAt(0).toUpperCase());
 
 const hasToolsNotif = computed(() => authStore.notifications.memo > 0);
@@ -78,32 +91,29 @@ const hasGudangNotif = computed(() => {
   return authStore.userCabang === "KDC" && authStore.notifications.retur > 0;
 });
 
-// Tambahkan di dalam <script setup>
-const userRoleConfig = computed(() => {
-  const user = authStore.user;
+const userRoleLabel = computed(() => {
   const cabang = authStore.userCabang?.toUpperCase() || "";
   const name = authStore.userName?.toUpperCase() || "";
-
-  // 1. Administrator (Prioritas 1 - Merah)
-  if (name.includes("ADMIN")) {
-    return { icon: "mdi-shield-account", color: "red-darken-2" };
-  }
-
-  // 2. [FIX] Warehouse User (Prioritas 2 - Oranye)
-  // ADIN & LUTFI akan selalu jadi Warehouse meski login di KDC
-  if (user?.isWarehouseUser) {
-    return { icon: "mdi-warehouse", color: "orange-darken-3" };
-  }
-
-  // 3. KDC / Pusat (Prioritas 3 - Indigo)
-  // Staff office KDC lainnya (Finance, Admin Office)
-  if (cabang === "KDC") {
-    return { icon: "mdi-office-building", color: "indigo-darken-2" };
-  }
-
-  // 4. Store (Default - Teal)
-  return { icon: "mdi-store", color: "teal-darken-1" };
+  if (name.includes("ADMIN")) return "Administrator";
+  if (authStore.user?.isWarehouseUser) return "Gudang";
+  if (cabang === "KDC") return "Kantor pusat";
+  return "Store";
 });
+
+const menuIcons: Record<string, FunctionalComponent> = {
+  Daftar: IconClipboardList,
+  Transaksi: IconReceipt,
+  Operasional: IconBuildingStore,
+  Finance: IconWallet,
+  "Gudang DC": IconBuildingWarehouse,
+  Laporan: IconReportAnalytics,
+  Tools: IconTool,
+};
+
+const badgeCount = (key?: string): number => {
+  if (!key) return 0;
+  return Number(authStore.notifications[key as keyof typeof authStore.notifications]) || 0;
+};
 
 // Access control helper
 const hasAccess = (routeNameOrPath?: string) => {
@@ -131,129 +141,106 @@ const { openMemoDialog } = useMemoInternalDialog();
 const menuItems: NavItem[] = [
   {
     title: "Daftar",
-    icon: "mdi-clipboard-list-outline",
     model: daftarMenu,
     items: [
-      { title: "Customer", to: "/daftar/customers", icon: "mdi-account-outline" },
-      { title: "Member", to: "/daftar/members", icon: "mdi-card-account-details-star-outline" },
-      { title: "Supplier", to: "/daftar/suppliers", icon: "mdi-truck-outline" },
-      { title: "Sales Counter", to: "/daftar/sales-counters", icon: "mdi-counter" },
-      { title: "Cetak Barcode", to: "/daftar/cetak-barcode", icon: "mdi-barcode" },
+      { title: "Customer", to: "/daftar/customers" },
+      { title: "Member", to: "/daftar/members" },
+      { title: "Supplier", to: "/daftar/suppliers" },
+      { title: "Sales Counter", to: "/daftar/sales-counters" },
+      { title: "Cetak Barcode", to: "/daftar/cetak-barcode" },
     ],
   },
   {
     title: "Transaksi", // Sekarang murni fokus ke Penjualan
-    icon: "mdi-cash-register",
     model: transaksiMenu,
     isLarge: true,
     sections: [
       {
         title: "Penjualan",
-        icon: "mdi-cart-outline",
         items: [
           {
             title: "Penawaran",
             to: "/transaksi/penjualan/penawaran",
-            icon: "mdi-handshake-outline",
           },
           {
             title: "Pengajuan Harga",
-            icon: "mdi-currency-usd",
             subItems: [
               {
                 title: "Pengajuan",
                 to: "/transaksi/penjualan/pengajuan/pengajuan-harga",
-                icon: "mdi-file-document-plus-outline",
               },
               {
                 title: "Setting Harga",
                 to: "/transaksi/penjualan/pengajuan/setting-harga",
-                icon: "mdi-tune-variant",
               },
             ],
           },
           {
             title: "DTF Pesanan",
-            icon: "mdi-printer",
             subItems: [
               {
                 title: "SO DTF Trial Pesanan",
                 to: "/transaksi/penjualan/dtf/so-dtf-trial",
-                icon: "mdi-flask-outline", // Icon tabung reaksi / uji coba
               },
               {
                 title: "SO DTF Pesanan",
                 to: "/transaksi/penjualan/dtf/so-dtf",
-                icon: "mdi-clipboard-list-outline",
               },
               {
                 title: "LHK Jasa",
                 to: "/transaksi/penjualan/dtf/lhk-so-dtf",
-                icon: "mdi-file-chart-outline",
               },
               {
                 title: "Log Mesin DTF",
                 to: "/transaksi/penjualan/dtf/log-mesin",
-                icon: "mdi-printer-3d",
               },
               {
                 title: "Dasbor DTF",
                 to: "/transaksi/penjualan/dtf/dasbor-dtf",
-                icon: "mdi-view-dashboard-outline",
               },
               {
                 title: "Dasbor Bordir",
                 to: "/transaksi/penjualan/dtf/dasbor-bordir",
-                icon: "mdi-tshirt-crew-outline",
               },
             ],
           },
           {
             title: "DTF Stok",
-            icon: "mdi-package-variant",
             subItems: [
               {
                 title: "SO DTF Stok",
                 to: "/transaksi/penjualan/dtf/so-dtf-stok",
-                icon: "mdi-package-variant",
               },
               {
                 title: "LHK SO DTF Stok",
                 to: "/transaksi/penjualan/dtf/lhk-so-dtf-stok",
-                icon: "mdi-chart-box-outline",
               },
             ],
           },
           {
             title: "Surat Pesanan",
             to: "/transaksi/penjualan/surat-pesanan",
-            icon: "mdi-file-document-edit-outline",
           },
           {
             title: "Proforma Invoice",
             to: "/transaksi/penjualan/proforma",
-            icon: "mdi-receipt-text-outline",
           },
-          { title: "Invoice", to: "/transaksi/penjualan/invoice", icon: "mdi-receipt" },
+          { title: "Invoice", to: "/transaksi/penjualan/invoice" },
           {
             title: "Pelunasan Invoice",
             to: "/transaksi/penjualan/pelunasan-invoice",
-            icon: "mdi-hand-coin",
           },
           {
             title: "Retur Jual",
             to: "/transaksi/penjualan/retur-jual",
-            icon: "mdi-keyboard-return",
           },
           {
             title: "Komplain Customer",
             to: "/transaksi/penjualan/komplain-customer",
-            icon: "mdi-comment-alert-outline",
           },
           {
             title: "Biaya Kirim",
             to: "/transaksi/penjualan/biaya-kirim",
-            icon: "mdi-truck-delivery",
           },
         ],
       },
@@ -264,137 +251,112 @@ const menuItems: NavItem[] = [
   // ==========================================
   {
     title: "Operasional",
-    icon: "mdi-store-cog-outline",
     model: operasionalMenu,
     isLarge: true,
     sections: [
       {
         title: "Internal Store",
-        icon: "mdi-office-building-outline",
         items: [
           {
             title: "Panel Seting Buffer",
             to: "/transaksi/internal/panel-buffer-stok",
-            icon: "mdi-database-sync-outline",
           },
           {
             title: "Buffer Stok",
             to: "/transaksi/internal/buffer-stok",
-            icon: "mdi-database-outline",
           },
           {
             title: "Minta Barang ke DC",
             to: "/transaksi/internal/minta-barang",
-            icon: "mdi-arrow-up-bold-circle-outline",
           },
           {
             title: "Terima Surat Jalan",
             to: "/transaksi/internal/terima-sj",
-            icon: "mdi-arrow-down-bold-circle-outline",
             badgeKey: "sj",
           },
           {
             title: "Retur Barang ke DC",
             to: "/transaksi/internal/retur-dc",
-            icon: "mdi-undo-variant",
             badgeKey: "retur",
           },
           {
             title: "Koreksi Stok",
             to: "/transaksi/internal/koreksi-stok",
-            icon: "mdi-pencil-outline",
           },
           {
             title: "Pengajuan Barcode",
             to: "/transaksi/internal/pengajuan-barcode",
-            icon: "mdi-barcode",
           },
           {
             title: "Peminjaman Barang",
             to: "/transaksi/internal/peminjaman-barang",
-            icon: "mdi-hand-back-right-outline",
             badgeKey: "pinjam",
           },
           {
             title: "Petty Cash Store",
             to: "/transaksi/internal/petty-cash",
-            icon: "mdi-wallet-outline",
           },
           {
             title: "Klerek",
             to: "/transaksi/internal/klerek",
-            icon: "mdi-clipboard-check-outline",
           },
         ],
       },
       {
         title: "Mutasi",
-        icon: "mdi-swap-horizontal",
         items: [
           {
             title: "Mutasi Out ke Produksi",
             to: "/transaksi/mutasi/out-produksi",
-            icon: "mdi-export",
           },
           {
             title: "Mutasi In dari Produksi",
             to: "/transaksi/mutasi/in-produksi",
-            icon: "mdi-import",
           },
-          { title: "Mutasi Stok", to: "/transaksi/mutasi/stok", icon: "mdi-swap-vertical" },
+          { title: "Mutasi Stok", to: "/transaksi/mutasi/stok" },
           {
             title: "Mutasi Antar Store (Kirim)",
             to: "/transaksi/mutasi/store-kirim",
-            icon: "mdi-send",
           },
           {
             title: "Mutasi Antar Store (Terima)",
             to: "/transaksi/mutasi/store-terima",
-            icon: "mdi-inbox-arrow-down",
             badgeKey: "mutasi",
           },
         ],
       },
       {
         title: "Stok Opname",
-        icon: "mdi-clipboard-check-multiple-outline",
         items: [
           {
             title: "List HPP Kosong",
             to: "/transaksi/stok-opname/hpp-kosong",
-            icon: "mdi-currency-usd-off",
           },
           {
             title: "Setting Tanggal",
             to: "/transaksi/stok-opname/setting-tanggal",
-            icon: "mdi-calendar-edit-outline",
           },
           {
             title: "Master Lokasi",
             to: "/transaksi/stok-opname/lokasi-opname",
-            icon: "mdi-map-marker-plus-outline",
           },
           {
             title: "Input Hitung Stok",
             to: "/transaksi/stok-opname/hitung-stok",
-            icon: "mdi-clipboard-edit-outline",
           },
           {
             title: "Hitung Stok per Lokasi",
             to: "/transaksi/stok-opname/hitung-per-lokasi",
-            icon: "mdi-map-marker-multiple-outline",
           },
           {
             title: "Hitung Stok per Operator",
             to: "/transaksi/stok-opname/hitung-per-operator",
-            icon: "mdi-account-details-outline",
           },
           {
             title: "Cek Selisih",
             to: "/transaksi/stok-opname/cek-selisih",
-            icon: "mdi-scale-balance",
           },
-          { title: "Proses", to: "/transaksi/stok-opname/proses", icon: "mdi-progress-check" },
+          { title: "Proses", to: "/transaksi/stok-opname/proses" },
         ],
       },
       // ==========================================
@@ -402,32 +364,26 @@ const menuItems: NavItem[] = [
       // ==========================================
       {
         title: "Workshop Kaosan",
-        icon: "mdi-factory",
         items: [
           {
             title: "Mutasi ke Workshop",
             to: "/operasional/workshop/mutasi-workshop",
-            icon: "mdi-swap-horizontal",
           },
           {
             title: "Terima Workshop",
             to: "/operasional/workshop/terima-workshop",
-            icon: "mdi-truck-check-outline",
           },
           {
             title: "Penyelesaian (LHK)",
             to: "/bordir/penyelesaian",
-            icon: "mdi-check-decagram-outline",
           },
           {
             title: "Surat Jalan (Kirim Store)",
             to: "/operasional/workshop/sj-workshop",
-            icon: "mdi-truck-fast-outline",
           },
           {
             title: "Stok Benang/Material",
             to: "/bordir/stok-material",
-            icon: "mdi-palette-swatch-outline",
           },
         ],
       },
@@ -435,124 +391,103 @@ const menuItems: NavItem[] = [
   },
   {
     title: "Finance",
-    icon: "mdi-credit-card-outline",
     model: piutangMenu,
     items: [
-      { title: "Setoran Pembayaran", to: "/piutang/setoran-pembayaran", icon: "mdi-bank-transfer" },
-      { title: "Form Setoran Kasir", to: "/piutang/fsk", icon: "mdi-cash-multiple" },
-      { title: "Kartu Piutang", to: "/piutang/kartu-piutang", icon: "mdi-credit-card-outline" },
+      { title: "Setoran Pembayaran", to: "/piutang/setoran-pembayaran" },
+      { title: "Form Setoran Kasir", to: "/piutang/fsk" },
+      { title: "Kartu Piutang", to: "/piutang/kartu-piutang" },
       { divider: true },
-      { title: "Potongan", to: "/piutang/potongan", icon: "mdi-tag-minus-outline" },
-      { title: "Refund", to: "/piutang/refund", icon: "mdi-cash-refund" },
+      { title: "Potongan", to: "/piutang/potongan" },
+      { title: "Refund", to: "/piutang/refund" },
       { divider: true },
-      { title: "Klaim Petty Cash", to: "/piutang/klaim-petty-cash", icon: "mdi-cash-check" },
+      { title: "Klaim Petty Cash", to: "/piutang/klaim-petty-cash" },
     ],
   },
   {
     title: "Gudang DC",
-    icon: "mdi-warehouse",
     model: gudangMenu,
     isLarge: true,
     sections: [
       {
         title: "Master Data",
-        icon: "mdi-database-outline",
         items: [
-          { title: "Jenis Kain", to: "/gudang-dc/master-data/jenis-kain", icon: "mdi-texture" },
+          { title: "Jenis Kain", to: "/gudang-dc/master-data/jenis-kain" },
           {
             title: "Warna Kain",
             to: "/gudang-dc/master-data/warna-kain",
-            icon: "mdi-palette-outline",
           },
-          { title: "Lengan", to: "/gudang-dc/master-data/lengan", icon: "mdi-tshirt-crew-outline" },
+          { title: "Lengan", to: "/gudang-dc/master-data/lengan" },
           {
             title: "Barang",
             to: "/gudang-dc/master-data/barang-dc",
-            icon: "mdi-package-variant-closed",
           },
           {
             title: "Price List",
             to: "/gudang-dc/master-data/price-list",
-            icon: "mdi-receipt-text-outline",
           },
-          { title: "Promo", to: "/gudang-dc/master-data/promo", icon: "mdi-percent-outline" },
+          { title: "Promo", to: "/gudang-dc/master-data/promo" },
           {
             title: "Master Barang External",
             to: "/gudang-dc/master-data/barang-external",
-            icon: "mdi-link-variant",
           },
         ],
       },
       {
         title: "Operasional Gudang",
-        icon: "mdi-forklift",
         items: [
           {
             title: "Terima STBJ",
             to: "/gudang-dc/operasional/terima-stbj",
-            icon: "mdi-inbox-arrow-down",
           },
           {
             title: "Packing List / Pra-SJ",
             to: "/gudang-dc/operasional/packing-list",
-            icon: "mdi-package-variant-closed",
           },
           {
             title: "Surat Jalan ke Store",
             to: "/gudang-dc/operasional/surat-jalan-store",
-            icon: "mdi-truck-delivery-outline",
           },
           {
             title: "Manifest Pengiriman",
             to: "/gudang-dc/operasional/manifest-kirim",
-            icon: "mdi-truck-cargo-container",
           },
           {
             title: "Pengambilan Barang",
             to: "/gudang-dc/operasional/ambil-barang",
-            icon: "mdi-package-up",
           },
           {
             title: "Terima Retur dari Store",
             to: "/gudang-dc/operasional/terima-rb",
-            icon: "mdi-package-down",
             badgeKey: "retur",
           },
           {
             title: "Mutasi Stok Antar Gudang",
             to: "/gudang-dc/operasional/mutasi-antar-gudang",
-            icon: "mdi-swap-horizontal-circle-outline",
           },
         ],
       },
       {
         title: "Produksi",
-        icon: "mdi-factory",
         items: [
           {
             title: "Perencanaan Produksi",
             to: "/gudang-dc/produksi/perencanaan-produksi",
-            icon: "mdi-chart-timeline-variant-shimmer",
           },
           {
             title: "Dasbor SPK Kaosan",
             to: "/gudang-dc/operasional/dasbor-spk",
-            icon: "mdi-file-document-check-outline",
           },
           {
             title: "Terima dari Gudang Repair",
             to: "/gudang-dc/operasional/terima-repair",
-            icon: "mdi-tools",
           },
           {
             title: "Permintaan Kaosan",
             to: "/gudang-dc/operasional/minta-accesories",
-            icon: "mdi-hand-extended-outline",
           },
           {
             title: "QC ke Garmen",
             to: "/gudang-dc/operasional/qc-garmen",
-            icon: "mdi-quality-high",
           },
         ],
       },
@@ -560,87 +495,74 @@ const menuItems: NavItem[] = [
   },
   {
     title: "Laporan",
-    icon: "mdi-chart-box-outline",
     model: laporanMenu,
     isLarge: true,
     sections: [
       {
         title: "Stok",
-        icon: "mdi-archive-outline",
         items: [
-          { title: "Laporan Stok", to: "/laporan/stok/real-time", icon: "mdi-package-variant" },
-          { title: "Stok Bahan", to: "/laporan/stok/bahan", icon: "mdi-package-variant-closed" },
-          { title: "Stok Minus", to: "/laporan/stok/stok-minus", icon: "mdi-trending-down" },
-          { title: "Mutasi Stok", to: "/laporan/stok/mutasi-stok", icon: "mdi-swap-horizontal" },
-          { title: "Kartu Stok", to: "/laporan/stok/kartu-stok", icon: "mdi-card-text-outline" },
-          { title: "Stok Stagnan", to: "/laporan/stok/stagnan", icon: "mdi-clock-outline" },
-          { title: "Dead Stok", to: "/laporan/stok/dead-stok", icon: "mdi-alert-circle-outline" },
+          { title: "Laporan Stok", to: "/laporan/stok/real-time" },
+          { title: "Stok Bahan", to: "/laporan/stok/bahan" },
+          { title: "Stok Minus", to: "/laporan/stok/stok-minus" },
+          { title: "Mutasi Stok", to: "/laporan/stok/mutasi-stok" },
+          { title: "Kartu Stok", to: "/laporan/stok/kartu-stok" },
+          { title: "Stok Stagnan", to: "/laporan/stok/stagnan" },
+          { title: "Dead Stok", to: "/laporan/stok/dead-stok" },
         ],
       },
       {
         title: "Penjualan",
-        icon: "mdi-trending-up",
         items: [
-          { title: "Laporan Invoice", to: "/laporan/penjualan/invoice", icon: "mdi-receipt" },
-          { title: "Pareto Barang", to: "/laporan/penjualan/pareto", icon: "mdi-chart-bar" },
+          { title: "Laporan Invoice", to: "/laporan/penjualan/invoice" },
+          { title: "Pareto Barang", to: "/laporan/penjualan/pareto" },
           {
             title: "Laporan Lost Order",
             to: "/laporan/penjualan/lost-order",
-            icon: "mdi-account-cancel-outline",
           },
           {
             title: "Sales vs Target",
             to: "/laporan/penjualan/sales-vs-target",
-            icon: "mdi-target",
           },
           {
             title: "Target Achievement",
             to: "/laporan/penjualan/monitoring-achievement",
-            icon: "mdi-trophy-outline",
           },
           {
             title: "Laporan Rekap Penawaran & SO",
             to: "/laporan/penjualan/laporan-produktivitas",
-            icon: "mdi-account-star-outline",
           },
         ],
       },
       {
         title: "Analisa",
-        icon: "mdi-chart-timeline-variant",
         items: [
-          { title: "Penjualan Pivot", to: "/laporan/analisa/with-pivot", icon: "mdi-table-pivot" },
-          { title: "Stok Pivot", to: "/laporan/analisa/stok-pivot", icon: "mdi-table-large" },
+          { title: "Penjualan Pivot", to: "/laporan/analisa/with-pivot" },
+          { title: "Stok Pivot", to: "/laporan/analisa/stok-pivot" },
         ],
       },
       {
         title: "Lain-lain",
-        icon: "mdi-dots-horizontal",
         items: [
           {
             title: "List Otorisasi",
             to: "/laporan/lain-lain/list-otorisasi",
-            icon: "mdi-card-text-outline",
           },
-          { title: "Saldo Kasir", to: "/laporan/lain-lain/saldo-kasir", icon: "mdi-cash-register" },
+          { title: "Saldo Kasir", to: "/laporan/lain-lain/saldo-kasir" },
           {
             title: "Petty Cash",
             to: "/laporan/lain-lain/petty-cash",
-            icon: "mdi-book-open-variant",
           },
-          { title: "Audit Log", to: "/laporan/lain-lain/audit-log", icon: "mdi-history" },
+          { title: "Audit Log", to: "/laporan/lain-lain/audit-log" },
         ],
       },
     ],
   },
   {
     title: "Tools",
-    icon: "mdi-wrench-outline",
     model: fileMenu,
     items: [
       {
         title: "Manual Program",
-        icon: "mdi-book-open-outline",
         onClick: () => {
           openManualDialog();
           drawer.value = false;
@@ -648,7 +570,6 @@ const menuItems: NavItem[] = [
       },
       {
         title: "Memo Internal",
-        icon: "mdi-bulletin-board",
         onClick: () => {
           handleOpenMemo();
           drawer.value = false;
@@ -657,7 +578,6 @@ const menuItems: NavItem[] = [
       },
       {
         title: "Update Buffer Stok",
-        icon: "mdi-database-sync",
         onClick: () => {
           openBufferStockDialog();
           drawer.value = false;
@@ -665,7 +585,6 @@ const menuItems: NavItem[] = [
       },
       {
         title: "Setting",
-        icon: "mdi-cog-outline",
         onClick: () => {
           openSettingsProcessDialog();
           drawer.value = false;
@@ -674,10 +593,9 @@ const menuItems: NavItem[] = [
       {
         title: "Approval Perangkat",
         to: "/tools/approval-mobile",
-        icon: "mdi-cellphone-check",
       },
       { divider: true },
-      { title: "User", to: "/file/users", icon: "mdi-account-group-outline" },
+      { title: "User", to: "/file/users" },
     ],
   },
 ];
@@ -729,12 +647,16 @@ onUnmounted(() => {
     fixed
     :class="['desktop-navbar', { 'navbar-scrolled': isScrolled, 'navbar-over-hero': overHero }]"
   >
-    <v-app-bar-nav-icon
+    <v-btn
       v-if="smAndDown"
+      icon
+      variant="text"
+      class="mr-2 nav-burger"
+      aria-label="Buka menu"
       @click="drawer = !drawer"
-      color="primary"
-      class="mr-2"
-    ></v-app-bar-nav-icon>
+    >
+      <v-icon :icon="IconMenu2" size="22" />
+    </v-btn>
     <RouterLink to="/" class="logo-section">
       <v-avatar v-if="logoSrc" size="32" class="logo-avatar">
         <v-img :src="logoSrc" alt="Logo Cabang" cover />
@@ -792,7 +714,7 @@ onUnmounted(() => {
                   class="nav-list-group"
                 >
                   <template #activator="{ props }">
-                    <v-list-item v-bind="props" :prepend-icon="item.icon" class="nav-list-item">
+                    <v-list-item v-bind="props" class="nav-list-item">
                       <v-list-item-title>{{ item.title }}</v-list-item-title>
                     </v-list-item>
                   </template>
@@ -807,11 +729,7 @@ onUnmounted(() => {
                       class="nav-list-group nested"
                     >
                       <template #activator="{ props }">
-                        <v-list-item
-                          v-bind="props"
-                          :prepend-icon="subItem.icon"
-                          class="nav-list-item nested"
-                        >
+                        <v-list-item v-bind="props" class="nav-list-item nested">
                           <v-list-item-title>{{ subItem.title }}</v-list-item-title>
                         </v-list-item>
                       </template>
@@ -819,7 +737,6 @@ onUnmounted(() => {
                         v-for="subSubItem in subItem.subItems.filter((ssi) => hasAccess(ssi.to))"
                         :key="subSubItem.title"
                         :to="subSubItem.to"
-                        :prepend-icon="subSubItem.icon"
                         class="nav-list-item deep-nested"
                         @click="closeMenus"
                       >
@@ -830,7 +747,6 @@ onUnmounted(() => {
                     <v-list-item
                       v-else
                       :to="subItem.to"
-                      :prepend-icon="subItem.icon"
                       class="nav-list-item sub"
                       @click="closeMenus"
                     >
@@ -849,18 +765,10 @@ onUnmounted(() => {
                     }
                   "
                 >
-                  <template #prepend>
-                    <v-badge
-                      v-if="item.badgeKey && authStore.notifications[item.badgeKey as keyof typeof authStore.notifications] > 0"
-                      color="error"
-                      dot
-                      floating
-                    >
-                      <v-icon>{{ item.icon }}</v-icon>
-                    </v-badge>
-                    <v-icon v-else>{{ item.icon }}</v-icon>
-                  </template>
                   <v-list-item-title>{{ item.title }}</v-list-item-title>
+                  <template v-if="badgeCount(item.badgeKey) > 0" #append>
+                    <span class="nav-count">{{ badgeCount(item.badgeKey) }}</span>
+                  </template>
                 </v-list-item>
               </template>
             </v-list>
@@ -904,7 +812,6 @@ onUnmounted(() => {
                   class="section-col"
                 >
                   <div class="section-header">
-                    <v-icon :icon="section.icon" size="18" class="section-icon" />
                     <h4 class="section-title">{{ section.title }}</h4>
                   </div>
 
@@ -921,7 +828,6 @@ onUnmounted(() => {
                         <template #activator="{ props }">
                           <v-list-item
                             v-bind="props"
-                            :prepend-icon="item.icon"
                             :title="item.title"
                             class="section-list-item"
                           />
@@ -936,11 +842,7 @@ onUnmounted(() => {
                             class="section-list-group nested"
                           >
                             <template #activator="{ props }">
-                              <v-list-item
-                                v-bind="props"
-                                :prepend-icon="subItem.icon"
-                                class="section-list-item nested"
-                              >
+                              <v-list-item v-bind="props" class="section-list-item nested">
                                 <v-list-item-title>{{ subItem.title }}</v-list-item-title>
                               </v-list-item>
                             </template>
@@ -948,7 +850,6 @@ onUnmounted(() => {
                               v-for="subSubItem in ((subItem.subItems as NavItem[] | undefined) ?? []).filter(ssi => hasAccess(ssi.to))"
                               :key="subSubItem.title"
                               :to="subSubItem.to"
-                              :prepend-icon="subSubItem.icon"
                               class="section-list-item deep-nested"
                               @click="closeMenus"
                             >
@@ -958,7 +859,6 @@ onUnmounted(() => {
                           <v-list-item
                             v-else
                             :to="subItem.to"
-                            :prepend-icon="subItem.icon"
                             class="section-list-item sub"
                             @click="closeMenus"
                           >
@@ -972,18 +872,10 @@ onUnmounted(() => {
                         class="section-list-item"
                         @click="closeMenus"
                       >
-                        <template #prepend>
-                          <v-badge
-                            v-if="item.badgeKey && authStore.notifications[item.badgeKey as keyof typeof authStore.notifications] > 0"
-                            color="error"
-                            :content="authStore.notifications[item.badgeKey as keyof typeof authStore.notifications]"
-                            overlap
-                          >
-                            <v-icon>{{ item.icon }}</v-icon>
-                          </v-badge>
-                          <v-icon v-else>{{ item.icon }}</v-icon>
-                        </template>
                         <v-list-item-title>{{ item.title }}</v-list-item-title>
+                        <template v-if="badgeCount(item.badgeKey) > 0" #append>
+                          <span class="nav-count">{{ badgeCount(item.badgeKey) }}</span>
+                        </template>
                       </v-list-item>
                     </template>
                   </v-list>
@@ -1004,41 +896,37 @@ onUnmounted(() => {
             <span class="user-initial">{{ userInitial }}</span>
           </v-avatar>
           <span class="user-name">{{ authStore.userName }}</span>
-          <v-icon icon="mdi-chevron-down" size="16" class="user-chevron" />
+          <v-icon :icon="IconChevronDown" size="16" class="user-chevron" />
         </v-btn>
       </template>
 
       <v-card class="user-dropdown" elevation="8">
         <v-list class="user-list">
-          <v-list-item class="user-profile-item bg-primary-lighten-5">
+          <v-list-item class="user-profile-item">
             <template #prepend>
-              <v-avatar :color="userRoleConfig.color" size="32">
-                <v-icon :icon="userRoleConfig.icon" size="20" color="white" />
+              <v-avatar color="primary" variant="tonal" size="32">
+                <span class="user-initial">{{ userInitial }}</span>
               </v-avatar>
             </template>
             <v-list-item-title class="user-profile-name">{{
               authStore.userName
             }}</v-list-item-title>
-            <v-list-item-subtitle class="user-profile-branch">{{
-              authStore.userCabang
-            }}</v-list-item-subtitle>
+            <v-list-item-subtitle class="user-profile-branch">
+              {{ userRoleLabel }}, {{ authStore.userCabang }}
+            </v-list-item-subtitle>
           </v-list-item>
 
           <v-divider class="user-divider" />
 
           <v-list-item
             @click="openWhatsAppDialog"
-            prepend-icon="mdi-whatsapp"
+            :prepend-icon="IconBrandWhatsapp"
             class="user-menu-item"
           >
             <v-list-item-title>Tautkan WhatsApp</v-list-item-title>
           </v-list-item>
 
-          <v-list-item
-            @click="openPasswordDialog"
-            prepend-icon="mdi-lock-outline"
-            class="user-menu-item"
-          >
+          <v-list-item @click="openPasswordDialog" :prepend-icon="IconLock" class="user-menu-item">
             <v-list-item-title>Ganti Password</v-list-item-title>
           </v-list-item>
 
@@ -1046,7 +934,7 @@ onUnmounted(() => {
 
           <v-list-item
             @click="handleLogout"
-            prepend-icon="mdi-logout"
+            :prepend-icon="IconLogout"
             class="user-menu-item logout"
           >
             <v-list-item-title>Logout</v-list-item-title>
@@ -1057,23 +945,27 @@ onUnmounted(() => {
   </v-app-bar>
 
   <v-navigation-drawer v-model="drawer" temporary location="left" width="300" class="mobile-drawer">
-    <v-list-item class="bg-primary-lighten-5 py-4">
+    <v-list-item class="py-4">
       <template #prepend>
-        <v-avatar :color="userRoleConfig.color" size="40">
-          <v-icon :icon="userRoleConfig.icon" size="24" color="white" />
+        <v-avatar color="primary" variant="tonal" size="40">
+          <span class="user-initial">{{ userInitial }}</span>
         </v-avatar>
       </template>
       <v-list-item-title class="font-weight-bold text-subtitle-1">{{
         authStore.userName
       }}</v-list-item-title>
-      <v-list-item-subtitle>{{ authStore.userCabang }}</v-list-item-subtitle>
+      <v-list-item-subtitle>{{ userRoleLabel }}, {{ authStore.userCabang }}</v-list-item-subtitle>
     </v-list-item>
 
     <v-divider></v-divider>
 
     <v-list density="compact" nav>
       <template v-for="menu in menuItems" :key="menu.title">
-        <v-list-group v-if="!menu.isLarge" :value="menu.title" :prepend-icon="menu.icon">
+        <v-list-group
+          v-if="!menu.isLarge"
+          :value="menu.title"
+          :prepend-icon="menuIcons[menu.title ?? '']"
+        >
           <template #activator="{ props }">
             <v-list-item v-bind="props">
               <v-list-item-title class="font-weight-medium">{{ menu.title }}</v-list-item-title>
@@ -1085,18 +977,13 @@ onUnmounted(() => {
             :key="i"
           >
             <v-divider v-if="item.divider" />
-            <v-list-item
-              v-else
-              :to="item.to"
-              :prepend-icon="item.icon"
-              @click="item.onClick ? item.onClick() : closeMenus()"
-            >
+            <v-list-item v-else :to="item.to" @click="item.onClick ? item.onClick() : closeMenus()">
               <v-list-item-title>{{ item.title }}</v-list-item-title>
             </v-list-item>
           </template>
         </v-list-group>
 
-        <v-list-group v-else :value="menu.title" :prepend-icon="menu.icon">
+        <v-list-group v-else :value="menu.title" :prepend-icon="menuIcons[menu.title ?? '']">
           <template #activator="{ props }">
             <v-list-item v-bind="props">
               <v-list-item-title class="font-weight-medium">{{ menu.title }}</v-list-item-title>
@@ -1113,7 +1000,7 @@ onUnmounted(() => {
             >
               <v-list-group v-if="item.subItems" :value="item.title" class="pl-2">
                 <template #activator="{ props }">
-                  <v-list-item v-bind="props" :prepend-icon="item.icon">
+                  <v-list-item v-bind="props">
                     <v-list-item-title>{{ item.title }}</v-list-item-title>
                   </v-list-item>
                 </template>
@@ -1121,20 +1008,13 @@ onUnmounted(() => {
                   v-for="sub in item.subItems.filter((s) => !s.to || hasAccess(s.to))"
                   :key="sub.title"
                   :to="sub.to"
-                  :prepend-icon="sub.icon"
                   @click="closeMenus"
                 >
                   <v-list-item-title>{{ sub.title }}</v-list-item-title>
                 </v-list-item>
               </v-list-group>
 
-              <v-list-item
-                v-else
-                :to="item.to"
-                :prepend-icon="item.icon"
-                class="pl-4"
-                @click="closeMenus"
-              >
+              <v-list-item v-else :to="item.to" class="pl-4" @click="closeMenus">
                 <v-list-item-title>{{ item.title }}</v-list-item-title>
               </v-list-item>
             </template>
@@ -1149,7 +1029,7 @@ onUnmounted(() => {
           openWhatsAppDialog();
           drawer = false;
         "
-        prepend-icon="mdi-whatsapp"
+        :prepend-icon="IconBrandWhatsapp"
       >
         <v-list-item-title>Tautkan WhatsApp</v-list-item-title>
       </v-list-item>
@@ -1158,11 +1038,11 @@ onUnmounted(() => {
           openPasswordDialog();
           drawer = false;
         "
-        prepend-icon="mdi-lock-outline"
+        :prepend-icon="IconLock"
       >
         <v-list-item-title>Ganti Password</v-list-item-title>
       </v-list-item>
-      <v-list-item @click="handleLogout" prepend-icon="mdi-logout" class="text-error">
+      <v-list-item @click="handleLogout" :prepend-icon="IconLogout" class="text-error">
         <v-list-item-title>Logout</v-list-item-title>
       </v-list-item>
     </v-list>
@@ -1253,12 +1133,6 @@ onUnmounted(() => {
   color: #b71c1c;
 }
 
-.nav-button .v-icon {
-  font-size: 18px;
-  margin-right: 6px;
-  opacity: 0.8;
-}
-
 /* Dropdown styling */
 .nav-dropdown,
 .large-nav-dropdown {
@@ -1321,25 +1195,15 @@ onUnmounted(() => {
 }
 
 .section-header {
-  display: flex;
-  align-items: center;
-  padding: 8px 12px;
-  margin-bottom: 8px;
-  background: rgba(183, 28, 28, 0.06);
-  border-radius: 6px;
-  border-left: 3px solid #b71c1c;
-}
-
-.section-icon {
-  margin-right: 8px;
-  color: #b71c1c !important;
+  padding: 4px 12px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .section-title {
-  font-size: 0.875rem;
-  font-weight: 600;
   margin: 0;
-  letter-spacing: -0.01em;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: #b71c1c;
 }
 
@@ -1370,11 +1234,6 @@ onUnmounted(() => {
 
 .user-chevron {
   color: rgba(var(--v-theme-on-surface), 0.6);
-  transition: transform 0.2s ease;
-}
-
-.user-button:hover .user-chevron {
-  transform: rotate(180deg);
 }
 
 .user-dropdown {
@@ -1521,5 +1380,29 @@ onUnmounted(() => {
 .user-initial {
   font-size: 12px;
   font-weight: 600;
+}
+
+.nav-burger {
+  color: #b71c1c;
+}
+
+.nav-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: #b71c1c;
+}
+</style>
+
+<style>
+/* Tabler default stroke 2 terlalu tebal untuk tampilan ini */
+.v-icon svg path {
+  stroke-width: 1.5;
 }
 </style>

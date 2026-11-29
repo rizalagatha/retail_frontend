@@ -1058,6 +1058,10 @@ const dashboardLogo = computed<string | null>(() => {
 
 const welcomeName = computed(() => authStore.userCabangInvNama || "Kaosan Official");
 
+const greetName = computed(() =>
+  (authStore.userName || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase())
+);
+
 // --- STATE KAOSAN AI ---
 const showAiDialog = ref(false);
 
@@ -2799,10 +2803,10 @@ onUnmounted(() => {
               <v-img :src="dashboardLogo" alt="Logo cabang" />
             </v-avatar>
             <div>
-              <p class="dash-kicker">Selamat datang di</p>
-              <h1 class="dash-title">{{ welcomeName }}</h1>
+              <p class="dash-kicker">Selamat datang,</p>
+              <h1 class="dash-title">{{ greetName }}</h1>
               <p class="dash-sub">
-                <span>Retail Management System</span>
+                <span>{{ welcomeName }}</span>
                 <time class="dash-sub-time">{{ currentTime }}</time>
               </p>
             </div>
@@ -2880,15 +2884,13 @@ onUnmounted(() => {
                 v-if="authStore.user?.cabang === 'KDC'"
                 open-on-hover
                 location="bottom center"
-                transition="scale-transition"
+                transition="fade-transition"
                 :close-on-content-click="false"
               >
                 <template v-slot:activator="{ props }">
                   <v-card
                     v-bind="props"
-                    class="stat-card fill-height py-1 cursor-pointer"
-                    color="green-lighten-5"
-                    variant="flat"
+                    class="stat-card stat-card--lead fill-height py-1 cursor-pointer"
                   >
                     <v-card-text
                       class="text-center pa-2 d-flex flex-column justify-center position-relative"
@@ -2964,12 +2966,7 @@ onUnmounted(() => {
                 </v-card>
               </v-menu>
 
-              <v-card
-                v-else
-                class="stat-card fill-height py-1"
-                color="green-lighten-5"
-                variant="flat"
-              >
+              <v-card v-else class="stat-card stat-card--lead fill-height py-1">
                 <v-card-text
                   class="text-center pa-2 d-flex flex-column justify-center position-relative"
                 >
@@ -3072,7 +3069,7 @@ onUnmounted(() => {
                 v-if="authStore.user?.cabang === 'KDC'"
                 open-on-hover
                 location="bottom center"
-                transition="scale-transition"
+                transition="fade-transition"
               >
                 <template v-slot:activator="{ props }">
                   <v-card
@@ -3170,7 +3167,7 @@ onUnmounted(() => {
               <v-menu
                 open-on-hover
                 location="bottom center"
-                transition="scale-transition"
+                transition="fade-transition"
                 :close-on-content-click="false"
               >
                 <template v-slot:activator="{ props }">
@@ -5181,7 +5178,7 @@ onUnmounted(() => {
                               class="font-weight-bold"
                               >{{ item.activeShipment.status }}</v-chip
                             >
-                            <v-menu transition="scale-transition">
+                            <v-menu transition="fade-transition">
                               <template v-slot:activator="{ props }">
                                 <v-btn
                                   icon="mdi-pencil"
@@ -7062,12 +7059,7 @@ onUnmounted(() => {
 }
 
 .stat-card {
-  transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
   height: 100%;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
 }
 
 .v-btn {
@@ -7144,7 +7136,6 @@ onUnmounted(() => {
 
 .floating-review-btn {
   z-index: 100;
-  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) !important;
 }
 
 .swing-animation {
@@ -7316,35 +7307,6 @@ iframe {
   align-items: center;
   justify-content: center;
 }
-.ai-pulse-active {
-  animation: ai-radar-pulse 2s infinite;
-}
-
-/* Animasi robot melayang/lompat saat di-hover */
-.ai-bounce-animation {
-  animation: bot-levitate 0.8s ease-in-out infinite alternate;
-}
-
-@keyframes ai-radar-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(103, 58, 183, 0.6);
-  }
-  70% {
-    box-shadow: 0 0 0 12px rgba(103, 58, 183, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(103, 58, 183, 0);
-  }
-}
-
-@keyframes bot-levitate {
-  from {
-    transform: translateY(0px);
-  }
-  to {
-    transform: translateY(-5px);
-  }
-}
 
 .swipe-hint {
   position: fixed;
@@ -7361,11 +7323,6 @@ iframe {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   cursor: pointer;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.swipe-hint:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
 }
 
 .swipe-hint .text-caption {
@@ -7390,6 +7347,7 @@ iframe {
   --k-paper: #faf6f4;
   --k-gold: #d8bd84;
   --k-cream: #f3e8d2;
+  --k-ground: #f2eae5;
   --k-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --v-theme-primary: 183, 28, 28;
   --v-theme-on-primary: 255, 255, 255;
@@ -7399,10 +7357,11 @@ iframe {
   --k-ink: #f3e8d2;
   --k-muted: rgba(243, 232, 210, 0.62);
   --k-line: rgba(255, 255, 255, 0.1);
+  --k-ground: rgb(var(--v-theme-background));
 }
 
 .v-theme--light .home-container.bg-background {
-  background-color: var(--k-paper) !important;
+  background-color: var(--k-ground) !important;
 }
 
 /* ═════════ LANDING ═════════ */
@@ -7568,6 +7527,17 @@ iframe {
   background-color: #1a0d0b;
 }
 
+.dash-head::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 96px;
+  background: linear-gradient(180deg, transparent, var(--k-ground));
+  pointer-events: none;
+}
+
 .dash-head-bg {
   position: absolute;
   inset: 0;
@@ -7683,11 +7653,7 @@ iframe {
 /* ═════════ DASHBOARD — LEMBAR UTAMA ═════════ */
 .dash-sheet {
   position: relative;
-  padding: 24px 24px 28px;
-  border: 1px solid var(--k-line);
-  border-radius: 16px;
-  background: rgb(var(--v-theme-surface));
-  box-shadow: 0 14px 36px rgba(60, 20, 15, 0.12);
+  padding: 40px 24px 28px;
 }
 
 /* Kartu isi: garis tipis, tanpa bayangan Material */
@@ -7794,6 +7760,29 @@ iframe {
   background: rgba(var(--v-theme-on-surface), 0.08) !important;
 }
 
+.dash-sheet .stat-card.stat-card--lead {
+  background: #1a0d0b !important;
+  color: var(--k-cream) !important;
+  box-shadow: none !important;
+}
+
+.dash-sheet .stat-card.stat-card--lead [class*="text-"] {
+  color: var(--k-cream) !important;
+}
+
+.dash-sheet .stat-card.stat-card--lead .text-caption {
+  color: rgba(243, 232, 210, 0.65) !important;
+}
+
+.dash-sheet .stat-card.stat-card--lead .v-card-text .v-icon {
+  color: var(--k-gold) !important;
+}
+
+.dash-sheet .stat-card.stat-card--lead .v-chip {
+  color: var(--k-cream) !important;
+  background: rgba(243, 232, 210, 0.12) !important;
+}
+
 /* Tab */
 .dashboard-tabs :deep(.v-tab) {
   font-weight: 600;
@@ -7807,12 +7796,6 @@ iframe {
 
 .dashboard-tabs :deep(.v-tab__slider) {
   background-color: var(--k-red);
-}
-
-/* Tombol Kaosan AI: gelap dengan ikon emas */
-.floating-ai-btn.v-btn {
-  color: var(--k-gold) !important;
-  background: #1a0d0b !important;
 }
 
 /* ═════════ PROMO TICKER ═════════ */

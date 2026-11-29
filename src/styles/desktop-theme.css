@@ -830,3 +830,7 @@
 .v-card-text {
   background-color: rgb(var(--v-theme-surface)) !important;
 }
+
+.v-icon svg path {
+  stroke-width: 1.5;
+}

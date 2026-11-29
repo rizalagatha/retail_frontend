@@ -1830,9 +1830,9 @@ const fetchActivePromos = async () => {
     // Pesan default jika tidak ada promo aktif
     if (promoMessages.length === 0) {
       promoMessages.push(
-        `SELAMAT DATANG DI ${
-          authStore.userCabangInvNama || "KAOSAN"
-        } RETAIL MANAGEMENT SYSTEM • CEK KOLEKSI TERBARU KAMI SEKARANG!`
+        `Selamat datang di ${
+          authStore.userCabangInvNama || "Kaosan"
+        } Retail Management System. Cek koleksi terbaru kami sekarang!`
       );
     }
 
@@ -2860,12 +2860,7 @@ onUnmounted(() => {
             <v-col cols="12" class="pa-0">
               <div class="promo-ticker-container elevation-4 bg-surface text-high-emphasis">
                 <div class="ticker-label">
-                  <v-icon icon="mdi-bullhorn" size="18" class="mr-2 swing-animation" />
-                  <span
-                    class="font-weight-bold text-uppercase"
-                    style="font-size: 0.75rem; letter-spacing: 1px"
-                    >Info Promo</span
-                  >
+                  <span class="ticker-label-text">Info promo</span>
                 </div>
                 <div class="ticker-track-wrapper bg-surface-variant">
                   <div class="ticker-track">
@@ -3034,14 +3029,14 @@ onUnmounted(() => {
                 >
                 <v-card-text class="text-center pa-2 d-flex flex-column justify-center">
                   <div class="d-flex align-center justify-center mb-1">
-                    <v-icon size="18" class="mr-1">{{ healthStatus.icon }}</v-icon>
-                    <span class="text-caption font-weight-bold opacity-80">{{
+                    <v-icon size="16" class="mr-1">{{ healthStatus.icon }}</v-icon>
+                    <span class="text-caption font-weight-medium">{{
                       authStore.user?.cabang === "KDC"
-                        ? "KESIAPAN SUPPLY PARETO (DC)"
-                        : "KESIAPAN STOK PARETO"
+                        ? "Kesiapan supply pareto (DC)"
+                        : "Kesiapan stok pareto"
                     }}</span>
                   </div>
-                  <div class="text-h4 font-weight-black my-0">
+                  <div class="text-h4 font-weight-bold my-0">
                     <span v-if="isLoadingPareto">...</span>
                     <span v-else>{{ paretoStats.score }}%</span>
                   </div>
@@ -3348,14 +3343,15 @@ onUnmounted(() => {
                               <v-btn
                                 v-bind="props"
                                 :to="menu.to"
-                                :color="menu.color"
+                                color="primary"
                                 icon
                                 size="large"
-                                variant="flat"
-                                class="mb-1 transition-swing"
-                                elevation="2"
+                                variant="tonal"
+                                rounded="lg"
+                                elevation="0"
+                                class="mb-1"
                               >
-                                <v-icon size="24">{{ menu.icon || "mdi-star" }}</v-icon>
+                                <v-icon size="22">{{ menu.icon || "mdi-star" }}</v-icon>
                               </v-btn>
                             </template>
                           </v-tooltip>
@@ -7566,7 +7562,8 @@ iframe {
 /* ═════════ DASHBOARD — HEADER ═════════ */
 .dash-head {
   position: relative;
-  min-height: 240px;
+  min-height: calc(240px + var(--v-layout-top, 64px));
+  margin-top: calc(var(--v-layout-top, 64px) * -1);
   overflow: hidden;
   background-color: #1a0d0b;
 }
@@ -7581,12 +7578,13 @@ iframe {
 .dash-head-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(26, 13, 11, 0.92) 0%,
-    rgba(26, 13, 11, 0.7) 50%,
-    rgba(26, 13, 11, 0.45) 100%
-  );
+  background: linear-gradient(180deg, rgba(26, 13, 11, 0.8) 0, rgba(26, 13, 11, 0) 160px),
+    linear-gradient(
+      90deg,
+      rgba(26, 13, 11, 0.92) 0%,
+      rgba(26, 13, 11, 0.7) 50%,
+      rgba(26, 13, 11, 0.45) 100%
+    );
 }
 
 .dash-head-inner {
@@ -7597,8 +7595,8 @@ iframe {
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px 24px;
-  min-height: 240px;
-  padding: 32px 24px 60px;
+  min-height: calc(240px + var(--v-layout-top, 64px));
+  padding: calc(32px + var(--v-layout-top, 64px)) 24px 60px;
 }
 
 .dash-id {
@@ -7620,10 +7618,10 @@ iframe {
 
 .dash-title {
   margin: 0;
-  font-family: "Playfair Display Variable", "Playfair Display", Georgia, serif;
-  font-size: clamp(26px, 3vw, 38px);
+  font-size: clamp(22px, 2.4vw, 30px);
   font-weight: 600;
-  line-height: 1.1;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
   color: var(--k-cream);
 }
 
@@ -7843,8 +7841,9 @@ iframe {
   background: var(--k-red);
 }
 
-.ticker-label .swing-animation {
-  animation: none;
+.ticker-label-text {
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .ticker-track-wrapper {

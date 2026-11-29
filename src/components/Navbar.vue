@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { useRouter } from "vue-router";
+import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import logo from "@/assets/logo.png";
 import logoRezso from "@/assets/rezso.jpg";
@@ -36,6 +36,7 @@ interface NavItem {
 // Stores and composables
 const authStore = useAuthStore();
 const router = useRouter();
+const route = useRoute();
 const logoSrc = computed<string | null>(() => {
   const kode = authStore.userCabang;
   if (kode === "SL1") return null; // Store Sale: tanpa logo sama sekali
@@ -67,6 +68,9 @@ const hasOperasionalNotif = computed(() => {
   const n = authStore.notifications;
   return n.sj > 0 || n.mutasi > 0 || n.retur > 0 || n.pinjam > 0;
 });
+// Navbar transparan di atas banner Home (hanya saat login dan belum di-scroll)
+const overHero = computed(() => route.path === "/" && authStore.isAuthenticated && !scrolled.value);
+const userInitial = computed(() => (authStore.userName || "?").charAt(0).toUpperCase());
 
 const hasToolsNotif = computed(() => authStore.notifications.memo > 0);
 const hasGudangNotif = computed(() => {
@@ -723,7 +727,7 @@ onUnmounted(() => {
     height="64"
     :elevation="appBarElevation"
     fixed
-    :class="['desktop-navbar', { 'navbar-scrolled': isScrolled }]"
+    :class="['desktop-navbar', { 'navbar-scrolled': isScrolled, 'navbar-over-hero': overHero }]"
   >
     <v-app-bar-nav-icon
       v-if="smAndDown"
@@ -768,7 +772,7 @@ onUnmounted(() => {
               offset-x="10"
               offset-y="10"
             >
-              <v-btn variant="text" v-bind="props" :prepend-icon="menu.icon" class="nav-button">
+              <v-btn variant="text" v-bind="props" class="nav-button">
                 {{ menu.title }}
               </v-btn>
             </v-badge>
@@ -884,7 +888,7 @@ onUnmounted(() => {
               offset-x="10"
               offset-y="10"
             >
-              <v-btn variant="text" v-bind="props" :prepend-icon="menu.icon" class="nav-button">
+              <v-btn variant="text" v-bind="props" class="nav-button">
                 {{ menu.title }}
               </v-btn>
             </v-badge>
@@ -996,8 +1000,8 @@ onUnmounted(() => {
     <v-menu v-model="userMenu" offset-y transition="fade-transition" class="user-menu">
       <template #activator="{ props }">
         <v-btn variant="text" v-bind="props" class="user-button">
-          <v-avatar :color="userRoleConfig.color" size="28" class="user-avatar">
-            <v-icon :icon="userRoleConfig.icon" size="18" color="white" />
+          <v-avatar color="primary" variant="tonal" size="28" class="user-avatar">
+            <span class="user-initial">{{ userInitial }}</span>
           </v-avatar>
           <span class="user-name">{{ authStore.userName }}</span>
           <v-icon icon="mdi-chevron-down" size="16" class="user-chevron" />
@@ -1476,5 +1480,46 @@ onUnmounted(() => {
   .section-col {
     min-width: 250px;
   }
+}
+
+/* Navbar transparan di atas banner Home */
+.navbar-over-hero {
+  background-color: transparent !important;
+  border-bottom-color: transparent !important;
+  backdrop-filter: none;
+}
+
+.navbar-over-hero .logo-section {
+  background-color: transparent;
+}
+
+.navbar-over-hero .brand-title,
+.navbar-over-hero .nav-button,
+.navbar-over-hero .user-name,
+.navbar-over-hero .user-chevron {
+  color: #f3e8d2 !important;
+}
+
+.navbar-over-hero .brand-subtitle {
+  color: rgba(243, 232, 210, 0.7);
+}
+
+.navbar-over-hero .nav-button:hover,
+.navbar-over-hero .user-button:hover {
+  background-color: rgba(243, 232, 210, 0.14);
+}
+
+.navbar-over-hero .user-avatar {
+  color: #f3e8d2 !important;
+  background: rgba(243, 232, 210, 0.16) !important;
+}
+
+.navbar-over-hero :deep(.v-btn--icon) {
+  color: #f3e8d2 !important;
+}
+
+.user-initial {
+  font-size: 12px;
+  font-weight: 600;
 }
 </style>

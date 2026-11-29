@@ -9,6 +9,7 @@ import { gsap } from "gsap";
 import * as XLSX from "xlsx";
 import axios from "axios";
 import type { AxiosError } from "axios";
+import "@fontsource-variable/playfair-display";
 
 import logoUrl from "@/assets/logo.png";
 import LogoRezso from "@/assets/rezso.jpg";
@@ -1055,11 +1056,7 @@ const dashboardLogo = computed<string | null>(() => {
   return logoUrl;
 });
 
-const welcomeTitle = computed(() => {
-  return authStore.userCabangInvNama
-    ? `SELAMAT DATANG DI ${authStore.userCabangInvNama}`
-    : "SELAMAT DATANG DI KAOSAN.OFFICIAL";
-});
+const welcomeName = computed(() => authStore.userCabangInvNama || "Kaosan Official");
 
 // --- STATE KAOSAN AI ---
 const showAiDialog = ref(false);
@@ -2747,174 +2744,106 @@ onUnmounted(() => {
     <!-- ============================================================
        LANDING PAGE — untuk user yang belum login
        ============================================================ -->
-    <v-container v-if="!authStore.isAuthenticated" class="landing-container pa-0 fill-height" fluid>
-      <div class="bg-overlay"></div>
-      <v-img :src="storeBg" cover class="bg-image" position="center center" />
-      <v-row align="center" justify="center" class="fill-height content-layer ma-0">
-        <v-col cols="12" md="10" lg="8" class="text-center">
-          <div class="hero-glass-card pa-8 pa-md-12 mb-8">
-            <v-avatar size="110" class="mb-6 elevation-12 logo-glow">
-              <v-img :src="logoUrl" alt="Kaosan Logo" />
-            </v-avatar>
-            <h1 class="text-h3 font-weight-black text-white mb-2 tracking-wide text-shadow">
-              KAOSAN
-            </h1>
-            <div
-              class="text-h6 text-uppercase text-white font-weight-light mb-6 tracking-widest text-shadow"
-            >
-              Retail Management System
-            </div>
-            <v-btn
-              color="white"
-              size="x-large"
-              rounded="pill"
-              @click="goToLogin"
-              prepend-icon="mdi-login-variant"
-              class="px-10 text-primary font-weight-bold btn-glow"
-              height="56"
-            >
-              Masuk ke Dashboard
-            </v-btn>
-          </div>
-        </v-col>
-        <v-col cols="12" md="12" lg="10">
-          <v-row>
-            <v-col cols="12" sm="6" md="3">
-              <div class="feature-glass-card pa-6 text-center text-white h-100">
-                <v-icon size="40" class="mb-3">mdi-monitor-dashboard</v-icon>
-                <h3 class="text-h6 font-weight-bold mb-2">POS & Penjualan</h3>
-                <p class="text-body-2 opacity-80">
-                  Aplikasi kasir lengkap untuk mencatat penjualan tunai/kredit, cetak struk, dan
-                  kelola pelanggan.
-                </p>
-              </div>
-            </v-col>
-            <v-col cols="12" sm="6" md="3">
-              <div class="feature-glass-card pa-6 text-center text-white h-100">
-                <v-icon size="40" class="mb-3">mdi-package-variant-closed</v-icon>
-                <h3 class="text-h6 font-weight-bold mb-2">Manajemen Stok</h3>
-                <p class="text-body-2 opacity-80">
-                  Pantau stok real-time antar cabang, stok opname mudah, dan peringatan dini barang
-                  menipis.
-                </p>
-              </div>
-            </v-col>
-            <v-col cols="12" sm="6" md="3">
-              <div class="feature-glass-card pa-6 text-center text-white h-100">
-                <v-icon size="40" class="mb-3">mdi-chart-timeline-variant</v-icon>
-                <h3 class="text-h6 font-weight-bold mb-2">Laporan Lengkap</h3>
-                <p class="text-body-2 opacity-80">
-                  Analisa omset, laba rugi, dan trend penjualan harian hingga bulanan secara instan.
-                </p>
-              </div>
-            </v-col>
-            <v-col cols="12" sm="6" md="3">
-              <div class="feature-glass-card pa-6 text-center text-white h-100">
-                <v-icon size="40" class="mb-3">mdi-store-cog</v-icon>
-                <h3 class="text-h6 font-weight-bold mb-2">Multi Cabang</h3>
-                <p class="text-body-2 opacity-80">
-                  Kelola operasional pusat (KDC) dan seluruh cabang retail dalam satu platform
-                  terintegrasi.
-                </p>
-              </div>
-            </v-col>
-          </v-row>
-        </v-col>
-      </v-row>
-    </v-container>
+    <section v-if="!authStore.isAuthenticated" class="kl-landing">
+      <v-img :src="storeBg" cover class="kl-bg" position="center center" />
+      <div class="kl-shade"></div>
+
+      <div class="kl-hero">
+        <img :src="logoUrl" alt="Logo Kaosan" class="kl-logo kl-rise" style="--i: 0" />
+        <h1 class="kl-title kl-rise" style="--i: 1">Kaosan</h1>
+        <p class="kl-lead kl-rise" style="--i: 2">
+          Sistem retail untuk kasir, stok, dan laporan seluruh cabang.
+        </p>
+        <v-btn
+          class="kl-cta kl-rise"
+          style="--i: 3"
+          rounded="pill"
+          variant="flat"
+          @click="goToLogin"
+        >
+          Masuk ke dashboard
+        </v-btn>
+      </div>
+
+      <ul class="kl-facts">
+        <li class="kl-rise" style="--i: 4">
+          <h2>Kasir dan penjualan</h2>
+          <p>Catat penjualan tunai dan kredit, cetak struk, kelola pelanggan.</p>
+        </li>
+        <li class="kl-rise" style="--i: 5">
+          <h2>Stok antar cabang</h2>
+          <p>Stok real-time, stok opname, dan peringatan barang menipis.</p>
+        </li>
+        <li class="kl-rise" style="--i: 6">
+          <h2>Laporan</h2>
+          <p>Omset, laba rugi, dan tren penjualan harian sampai bulanan.</p>
+        </li>
+        <li class="kl-rise" style="--i: 7">
+          <h2>Pusat dan cabang</h2>
+          <p>KDC dan seluruh cabang retail dalam satu platform.</p>
+        </li>
+      </ul>
+    </section>
 
     <!-- ============================================================
        DASHBOARD — untuk user yang sudah login
        ============================================================ -->
     <v-container v-else class="home-container bg-background pa-0" fluid>
       <!-- HEADER BANNER -->
-      <div class="dashboard-header">
-        <v-img :src="bannerImage" cover class="header-bg">
-          <div class="header-overlay"></div>
-        </v-img>
-        <div class="header-content pt-6 px-6 pb-12">
-          <div class="welcome-text text-white mt-4">
-            <div class="d-flex align-center justify-space-between mb-2">
-              <!-- Kiri: logo + teks -->
-              <div class="d-flex align-center">
-                <v-avatar
-                  v-if="dashboardLogo"
-                  size="64"
-                  color="white"
-                  class="mr-4 elevation-4 pa-1"
-                >
-                  <v-img :src="dashboardLogo" alt="Logo Cabang" />
-                </v-avatar>
-                <div>
-                  <h1 class="text-h3 font-weight-bold text-white text-shadow mb-1">
-                    {{ welcomeTitle }}
-                  </h1>
-                  <p class="text-subtitle-1 text-white opacity-90 mb-0 font-weight-light">
-                    Retail Management System • {{ currentTime }}
-                  </p>
-                </div>
-              </div>
-
-              <!-- Kanan: WRAPPER UTAMA TOMBOL (Atas - Bawah) -->
-              <div class="d-flex flex-column align-end" style="gap: 10px">
-                <!-- Baris Atas: Tombol Panduan & Traffic -->
-                <div class="d-flex ga-3">
-                  <v-btn
-                    v-if="authStore.user?.cabang === 'KDC'"
-                    color="white"
-                    variant="flat"
-                    prepend-icon="mdi-google-analytics"
-                    class="text-blue-darken-3 font-weight-bold px-5"
-                    size="large"
-                    elevation="4"
-                    rounded="lg"
-                    @click="showTrackingAnalytics = true"
-                  >
-                    Traffic Tracking
-                  </v-btn>
-
-                  <v-btn
-                    color="white"
-                    variant="flat"
-                    prepend-icon="mdi-book-open-variant"
-                    class="text-indigo-darken-3 font-weight-bold px-5"
-                    size="large"
-                    elevation="4"
-                    rounded="lg"
-                    @click="showJuknis = true"
-                  >
-                    Panduan Alur Penjualan
-                  </v-btn>
-                </div>
-
-                <!-- Baris Bawah: Tombol Stok Real -->
-                <div class="d-flex" style="position: relative; width: 100%">
-                  <v-btn
-                    block
-                    color="blue-darken-3"
-                    variant="flat"
-                    elevation="4"
-                    rounded="lg"
-                    prepend-icon="mdi-package-variant-closed"
-                    class="font-weight-bold text-none"
-                    @click="isRealStockOpen = true"
-                  >
-                    Lihat Stok Real Toko (Sisa Kuota)
-                    <v-badge
-                      v-if="overbookedCount > 0"
-                      :content="overbookedCount"
-                      color="error"
-                      inline
-                      class="ml-2"
-                    />
-                  </v-btn>
-                </div>
-              </div>
-              <!-- /Akhir Kanan -->
+      <header class="dash-head">
+        <v-img :src="bannerImage" cover class="dash-head-bg" />
+        <div class="dash-head-shade"></div>
+        <div class="dash-head-inner">
+          <div class="dash-id">
+            <v-avatar v-if="dashboardLogo" size="56" color="white" class="dash-logo">
+              <v-img :src="dashboardLogo" alt="Logo cabang" />
+            </v-avatar>
+            <div>
+              <p class="dash-kicker">Selamat datang di</p>
+              <h1 class="dash-title">{{ welcomeName }}</h1>
+              <p class="dash-sub">
+                <span>Retail Management System</span>
+                <time class="dash-sub-time">{{ currentTime }}</time>
+              </p>
             </div>
           </div>
+
+          <div class="dash-actions">
+            <v-btn
+              v-if="authStore.user?.cabang === 'KDC'"
+              class="dash-btn"
+              variant="flat"
+              prepend-icon="mdi-google-analytics"
+              @click="showTrackingAnalytics = true"
+            >
+              Traffic tracking
+            </v-btn>
+            <v-btn
+              class="dash-btn"
+              variant="flat"
+              prepend-icon="mdi-book-open-variant"
+              @click="showJuknis = true"
+            >
+              Panduan alur penjualan
+            </v-btn>
+            <v-btn
+              class="dash-btn dash-btn--primary"
+              variant="flat"
+              prepend-icon="mdi-package-variant-closed"
+              @click="isRealStockOpen = true"
+            >
+              Stok real toko (sisa kuota)
+              <v-badge
+                v-if="overbookedCount > 0"
+                :content="overbookedCount"
+                color="warning"
+                inline
+                class="ml-2"
+              />
+            </v-btn>
+          </div>
         </div>
-      </div>
+      </header>
 
       <!-- DASHBOARD CONTENT -->
       <div
@@ -2925,7 +2854,7 @@ onUnmounted(() => {
         @pointerup="onPointerUp"
         @pointercancel="onPointerCancel"
       >
-        <div class="deep-sky-gradient elevation-3 mb-6">
+        <div class="dash-sheet mb-6">
           <!-- PROMO TICKER -->
           <v-row v-if="promoText" class="mb-4">
             <v-col cols="12" class="pa-0">
@@ -7108,104 +7037,23 @@ onUnmounted(() => {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
-  font-weight: bold;
-  box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
-  animation: pulse-green 2s infinite;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .trend-badge.up {
-  background-color: #4caf50;
+  background-color: #2e7d32;
 }
 
 .trend-badge.down {
-  background-color: #f44336;
-  animation: pulse-red 2s infinite;
-}
-
-@keyframes pulse-red {
-  0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(244, 67, 54, 0.7);
-  }
-
-  70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 10px rgba(244, 67, 54, 0);
-  }
-
-  100% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(244, 67, 54, 0);
-  }
-}
-
-/* LANDING PAGE */
-.landing-container {
-  position: relative;
-  overflow: hidden;
-  background-color: rgb(var(--v-theme-background));
-}
-
-.bg-image {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 0;
-  transform: scale(1.05);
-}
-
-.bg-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: linear-gradient(135deg, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0.85) 100%);
-  backdrop-filter: blur(4px);
-}
-
-.content-layer {
-  position: relative;
-  z-index: 2;
-}
-
-.hero-glass-card {
-  position: relative;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 32px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-}
-
-.feature-glass-card {
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  transition: all 0.3s ease;
-  height: 100%;
-}
-
-.feature-glass-card:hover {
-  background: rgba(255, 255, 255, 0.15);
-  transform: translateY(-5px);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-}
-
-.logo-glow {
-  box-shadow: 0 0 30px rgba(255, 255, 255, 0.3);
-  border: 2px solid rgba(255, 255, 255, 0.5);
+  background-color: #b26a00;
 }
 
 .text-shadow {
@@ -7243,58 +7091,6 @@ onUnmounted(() => {
   background-color: rgba(var(--v-theme-on-surface), 0.08) !important;
 }
 
-.dashboard-header {
-  position: relative;
-  width: 100%;
-  height: 380px;
-  overflow: hidden;
-}
-
-.header-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.header-overlay {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.6) 0%,
-    rgba(0, 0, 0, 0.3) 60%,
-    rgba(0, 0, 0, 0) 100%
-  );
-}
-
-.header-content {
-  position: relative;
-  z-index: 2;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.dashboard-content {
-  margin-top: -60px;
-}
-
-.deep-sky-gradient {
-  background: linear-gradient(
-    180deg,
-    rgb(var(--v-theme-surface)) 0%,
-    rgb(var(--v-theme-primary)) 100%
-  );
-  border-radius: 20px;
-  padding: 24px 24px 32px 24px;
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2) !important;
-  position: relative;
-  overflow: hidden;
-}
-
 .v-theme--dark .deep-sky-gradient {
   background: linear-gradient(180deg, #1e1e1e 0%, #0d47a1 100%);
   border-color: rgba(255, 255, 255, 0.1);
@@ -7303,50 +7099,6 @@ onUnmounted(() => {
 .v-theme--light .deep-sky-gradient {
   background: linear-gradient(180deg, #ffffff 0%, #29b6f6 45%, #01579b 100%);
   border-color: rgba(255, 255, 255, 0.8);
-}
-
-/* PROMO TICKER */
-.promo-ticker-container {
-  display: flex;
-  align-items: stretch;
-  border-radius: 6px;
-  overflow: hidden;
-  border-left: 3px solid #e91e63;
-  height: 32px;
-  margin-top: 4px;
-  position: sticky;
-  top: 70px;
-  z-index: 10;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-  background-color: rgb(var(--v-theme-surface));
-}
-
-.ticker-label {
-  background: #e91e63;
-  color: white;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  z-index: 2;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.1);
-  flex-shrink: 0;
-  font-family: "Roboto", sans-serif;
-}
-
-.ticker-track-wrapper {
-  flex-grow: 1;
-  overflow: hidden;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.v-theme--light .ticker-track-wrapper {
-  background-color: #fff0f5 !important;
-}
-
-.v-theme--dark .ticker-track-wrapper {
-  background-color: rgba(255, 255, 255, 0.05) !important;
 }
 
 .ticker-track {
@@ -7460,8 +7212,7 @@ iframe {
 }
 
 @media (max-width: 960px) {
-  .home-container,
-  .landing-container {
+  .home-container {
     padding: 1rem;
   }
 }
@@ -7473,14 +7224,6 @@ iframe {
 
   .text-h4 {
     font-size: 1.5rem !important;
-  }
-
-  .landing-container .text-h2 {
-    font-size: 2rem !important;
-  }
-
-  .landing-container .text-h5 {
-    font-size: 1.25rem !important;
   }
 
   .filter-bar {
@@ -7637,6 +7380,514 @@ iframe {
 @media (max-width: 600px) {
   .swipe-hint {
     bottom: 76px;
+  }
+}
+
+/* ═════════ KAOSAN — TOKEN (landing + dashboard) ═════════ */
+.kl-landing,
+.home-container {
+  --k-red: #b71c1c;
+  --k-red-deep: #8e0000;
+  --k-ink: #1f1a19;
+  --k-muted: #6f6663;
+  --k-line: #e9dfdb;
+  --k-paper: #faf6f4;
+  --k-gold: #d8bd84;
+  --k-cream: #f3e8d2;
+  --k-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+
+.v-theme--dark .home-container {
+  --k-ink: #f3e8d2;
+  --k-muted: rgba(243, 232, 210, 0.62);
+  --k-line: rgba(255, 255, 255, 0.1);
+}
+
+.v-theme--light .home-container.bg-background {
+  background-color: var(--k-paper) !important;
+}
+
+/* ═════════ LANDING ═════════ */
+.kl-landing {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - var(--v-layout-top, 64px) - var(--v-layout-bottom, 0px));
+  overflow: hidden;
+  background-color: #1a0d0b;
+  color: var(--k-cream);
+}
+
+.kl-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.kl-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+      90deg,
+      rgba(26, 13, 11, 0.94) 0%,
+      rgba(26, 13, 11, 0.78) 42%,
+      rgba(26, 13, 11, 0.3) 100%
+    ),
+    linear-gradient(0deg, rgba(26, 13, 11, 0.92) 0%, rgba(26, 13, 11, 0) 40%);
+}
+
+.kl-hero {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  max-width: 820px;
+  padding: 72px clamp(24px, 7vw, 120px) 40px;
+}
+
+.kl-logo {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 28px;
+  padding: 3px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #fff;
+}
+
+.kl-title {
+  margin: 0 0 20px;
+  font-family: "Playfair Display Variable", "Playfair Display", Georgia, serif;
+  font-size: clamp(56px, 9vw, 128px);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  color: var(--k-cream);
+}
+
+.kl-lead {
+  max-width: 36ch;
+  margin: 0 0 32px;
+  font-size: clamp(15px, 1.4vw, 18px);
+  line-height: 1.6;
+  color: rgba(243, 232, 210, 0.78);
+}
+
+.kl-cta.v-btn {
+  height: 52px;
+  padding: 0 32px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #fff !important;
+  background: var(--k-red) !important;
+  box-shadow: none;
+  transition: background-color 0.3s var(--k-ease);
+}
+
+.kl-cta.v-btn:hover {
+  background: var(--k-red-deep) !important;
+}
+
+.kl-facts {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0 28px;
+  margin: 0;
+  padding: 0 clamp(24px, 7vw, 120px) 40px;
+  list-style: none;
+}
+
+.kl-facts li {
+  padding-top: 18px;
+  border-top: 1px solid rgba(216, 189, 132, 0.35);
+}
+
+.kl-facts h2 {
+  margin: 0 0 6px;
+  font-family: "Playfair Display Variable", "Playfair Display", Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--k-cream);
+}
+
+.kl-facts p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(243, 232, 210, 0.66);
+}
+
+/* Satu koreografi masuk: logo, judul, kalimat, tombol, lalu empat fakta */
+.kl-rise {
+  opacity: 0;
+  transform: translateY(18px);
+  animation: kl-rise 0.8s var(--k-ease) forwards;
+  animation-delay: calc(var(--i, 0) * 110ms + 100ms);
+}
+
+@keyframes kl-rise {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .kl-facts {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 24px 28px;
+  }
+}
+
+@media (max-width: 600px) {
+  .kl-facts {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kl-rise {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
+
+/* ═════════ DASHBOARD — HEADER ═════════ */
+.dash-head {
+  position: relative;
+  min-height: 240px;
+  overflow: hidden;
+  background-color: #1a0d0b;
+}
+
+.dash-head-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.dash-head-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(26, 13, 11, 0.92) 0%,
+    rgba(26, 13, 11, 0.7) 50%,
+    rgba(26, 13, 11, 0.45) 100%
+  );
+}
+
+.dash-head-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px 24px;
+  min-height: 240px;
+  padding: 32px 24px 60px;
+}
+
+.dash-id {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.dash-logo {
+  flex-shrink: 0;
+  padding: 3px;
+}
+
+.dash-kicker {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--k-gold);
+}
+
+.dash-title {
+  margin: 0;
+  font-family: "Playfair Display Variable", "Playfair Display", Georgia, serif;
+  font-size: clamp(26px, 3vw, 38px);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--k-cream);
+}
+
+.dash-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: rgba(243, 232, 210, 0.7);
+}
+
+.dash-sub-time {
+  padding-left: 14px;
+  border-left: 1px solid rgba(243, 232, 210, 0.3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dash-btn.v-btn {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid rgba(243, 232, 210, 0.4);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--k-cream) !important;
+  background: rgba(26, 13, 11, 0.4) !important;
+  box-shadow: none;
+}
+
+.dash-btn.v-btn:hover {
+  background: rgba(243, 232, 210, 0.14) !important;
+}
+
+.dash-btn--primary.v-btn {
+  border-color: var(--k-red);
+  background: var(--k-red) !important;
+}
+
+.dash-btn--primary.v-btn:hover {
+  background: var(--k-red-deep) !important;
+}
+
+@media (max-width: 600px) {
+  .dash-actions {
+    justify-content: flex-start;
+  }
+}
+
+/* ═════════ DASHBOARD — LEMBAR UTAMA ═════════ */
+.dash-sheet {
+  position: relative;
+  padding: 24px 24px 28px;
+  border: 1px solid var(--k-line);
+  border-radius: 16px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 14px 36px rgba(60, 20, 15, 0.12);
+}
+
+/* Kartu isi: garis tipis, tanpa bayangan Material */
+.dash-sheet .v-card:not(.stat-card) {
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--k-line) !important;
+}
+
+.dash-sheet .v-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--k-line);
+}
+
+.dash-sheet .v-card-title[class*="bg-"] {
+  background: transparent !important;
+  color: var(--k-ink) !important;
+}
+
+.dash-sheet .v-card-title .v-icon.text-info,
+.dash-sheet .v-card-title .v-icon.text-primary {
+  color: var(--k-red) !important;
+}
+
+/* Kartu statistik: putih, garis tipis, rata kiri, tanpa pastel */
+.dash-sheet .stat-card {
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--k-line) !important;
+  transition: box-shadow 0.25s var(--k-ease);
+}
+
+.dash-sheet .stat-card[class*="-lighten-5"] {
+  background: rgb(var(--v-theme-surface)) !important;
+  color: var(--k-ink) !important;
+}
+
+@media (hover: hover) {
+  .dash-sheet .stat-card:hover {
+    transform: none;
+    box-shadow: 0 0 0 1px rgba(183, 28, 28, 0.45) !important;
+  }
+}
+
+.dash-sheet .stat-card .v-card-text {
+  align-items: flex-start !important;
+  text-align: left !important;
+}
+
+.dash-sheet .stat-card .justify-center {
+  justify-content: flex-start !important;
+}
+
+.dash-sheet .stat-card .align-self-center {
+  align-self: flex-start !important;
+}
+
+.dash-sheet .stat-card .v-card-text > .v-icon {
+  width: 18px !important;
+  height: 18px !important;
+  margin-bottom: 6px;
+  font-size: 18px !important;
+}
+
+.dash-sheet .stat-card [class*="text-green"],
+.dash-sheet .stat-card [class*="text-blue"],
+.dash-sheet .stat-card [class*="text-light-blue"],
+.dash-sheet .stat-card [class*="text-orange"] {
+  color: var(--k-ink) !important;
+}
+
+.dash-sheet .stat-card [class*="text-indigo"],
+.dash-sheet .stat-card [class*="text-grey"] {
+  color: var(--k-muted) !important;
+}
+
+.dash-sheet .stat-card .v-icon[class*="text-green"],
+.dash-sheet .stat-card .v-icon[class*="text-blue"],
+.dash-sheet .stat-card .v-icon[class*="text-light-blue"],
+.dash-sheet .stat-card .v-icon[class*="text-orange"] {
+  color: var(--k-red) !important;
+}
+
+.dash-sheet .stat-card .text-h4,
+.dash-sheet .stat-card .text-h5,
+.dash-sheet .stat-card .text-h6 {
+  font-weight: 600 !important;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-sheet .stat-card .v-chip {
+  color: var(--k-ink) !important;
+  background: rgba(var(--v-theme-on-surface), 0.07) !important;
+}
+
+/* Perlu Tindakan: ikon dan hitungan tanpa biru */
+.dash-sheet .v-list-item .v-avatar.bg-info {
+  color: var(--k-red) !important;
+  background: rgba(183, 28, 28, 0.08) !important;
+}
+
+.dash-sheet .v-list-item .v-chip.bg-info {
+  color: var(--k-ink) !important;
+  background: rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+
+/* Tab */
+.dashboard-tabs :deep(.v-tab) {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dashboard-tabs :deep(.v-tab--selected) {
+  color: var(--k-red) !important;
+}
+
+.dashboard-tabs :deep(.v-tab__slider) {
+  background-color: var(--k-red);
+}
+
+/* Tombol Kaosan AI: gelap dengan ikon emas */
+.floating-ai-btn.v-btn {
+  color: var(--k-gold) !important;
+  background: #1a0d0b !important;
+}
+
+/* ═════════ PROMO TICKER ═════════ */
+.promo-ticker-container {
+  position: sticky;
+  top: 70px;
+  z-index: 10;
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  margin-top: 4px;
+  overflow: hidden;
+  border: 1px solid var(--k-line);
+  border-left: 3px solid var(--k-red);
+  border-radius: 6px;
+  background-color: rgb(var(--v-theme-surface));
+  box-shadow: none !important;
+}
+
+.ticker-label {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 12px;
+  color: #fff;
+  background: var(--k-red);
+}
+
+.ticker-label .swing-animation {
+  animation: none;
+}
+
+.ticker-track-wrapper {
+  position: relative;
+  display: flex;
+  flex-grow: 1;
+  align-items: center;
+  overflow: hidden;
+}
+
+.v-theme--light .ticker-track-wrapper {
+  background-color: #fdecea !important;
+}
+
+.v-theme--dark .ticker-track-wrapper {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+}
+
+.ticker-track {
+  display: flex;
+  white-space: nowrap;
+  animation: scroll-left 35s linear infinite;
+}
+
+.ticker-content {
+  display: inline-block;
+  padding-right: 60px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 32px;
+}
+
+.v-theme--light .ticker-content {
+  color: var(--k-red-deep) !important;
+}
+
+.v-theme--dark .ticker-content {
+  color: var(--k-cream) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track {
+    animation: none;
   }
 }
 </style>

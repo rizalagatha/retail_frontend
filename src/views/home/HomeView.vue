@@ -43,6 +43,77 @@ import RealStockDialog from "@/components/modal/RealStockDialog.vue";
 import KaosanAiDialog from "@/components/dialog/KaosanAiDialog.vue";
 import { useSwipeNavigate } from "@/composables/useSwipeNavigate";
 
+import IconChartDots from "~icons/tabler/chart-dots";
+import IconBook from "~icons/tabler/book";
+import IconPackage from "~icons/tabler/package";
+import IconArrowUp from "~icons/tabler/arrow-up";
+import IconArrowDown from "~icons/tabler/arrow-down";
+import IconChevronDown from "~icons/tabler/chevron-down";
+import IconChevronRight from "~icons/tabler/chevron-right";
+import IconChartBar from "~icons/tabler/chart-bar";
+import IconChartLine from "~icons/tabler/chart-line";
+import IconChartAreaLine from "~icons/tabler/chart-area-line";
+import IconBuildingStore from "~icons/tabler/building-store";
+import type { FunctionalComponent } from "vue";
+import IconAlertOctagon from "~icons/tabler/alert-octagon";
+import IconAlertTriangle from "~icons/tabler/alert-triangle";
+import IconArchiveOff from "~icons/tabler/archive-off";
+import IconArrowBackUp from "~icons/tabler/arrow-back-up";
+import IconBan from "~icons/tabler/ban";
+import IconBarcode from "~icons/tabler/barcode";
+import IconBrandGoogleMaps from "~icons/tabler/brand-google-maps";
+import IconBuildingWarehouse from "~icons/tabler/building-warehouse";
+import IconCash from "~icons/tabler/cash";
+import IconCircleCheck from "~icons/tabler/circle-check";
+import IconClock from "~icons/tabler/clock";
+import IconCoin from "~icons/tabler/coin";
+import IconCreditCardOff from "~icons/tabler/credit-card-off";
+import IconDatabasePlus from "~icons/tabler/database-plus";
+import IconExternalLink from "~icons/tabler/external-link";
+import IconFilePencil from "~icons/tabler/file-pencil";
+import IconFileSpreadsheet from "~icons/tabler/file-spreadsheet";
+import IconFileTime from "~icons/tabler/file-time";
+import IconGauge from "~icons/tabler/gauge";
+import IconHandshake from "~icons/tabler/handshake";
+import IconHelp from "~icons/tabler/help";
+import IconHelpCircle from "~icons/tabler/help-circle";
+import IconLayoutGrid from "~icons/tabler/layout-grid";
+import IconListCheck from "~icons/tabler/list-check";
+import IconMapPinOff from "~icons/tabler/map-pin-off";
+import IconMessageCircle from "~icons/tabler/message-circle";
+import IconMinus from "~icons/tabler/minus";
+import IconPackageImport from "~icons/tabler/package-import";
+import IconPackageOff from "~icons/tabler/package-off";
+import IconPencil from "~icons/tabler/pencil";
+import IconPlus from "~icons/tabler/plus";
+import IconPrinter from "~icons/tabler/printer";
+import IconReceipt from "~icons/tabler/receipt";
+import IconReceipt2 from "~icons/tabler/receipt-2";
+import IconReportMoney from "~icons/tabler/report-money";
+import IconRobot from "~icons/tabler/robot";
+import IconSearch from "~icons/tabler/search";
+import IconShoppingBag from "~icons/tabler/shopping-bag";
+import IconStar from "~icons/tabler/star";
+import IconTarget from "~icons/tabler/target";
+import IconTrendingDown from "~icons/tabler/trending-down";
+import IconTrendingUp from "~icons/tabler/trending-up";
+import IconTruckDelivery from "~icons/tabler/truck-delivery";
+import IconTruckLoading from "~icons/tabler/truck-loading";
+import IconUser from "~icons/tabler/user";
+import IconUserOff from "~icons/tabler/user-off";
+import IconX from "~icons/tabler/x";
+import IconChevronLeft from "~icons/tabler/chevron-left";
+import IconChevronsLeft from "~icons/tabler/chevrons-left";
+import IconChevronsRight from "~icons/tabler/chevrons-right";
+import IconCalendarPlus from "~icons/tabler/calendar-plus";
+import IconCalendarTime from "~icons/tabler/calendar-time";
+import IconCashRegister from "~icons/tabler/cash-register";
+import IconChecks from "~icons/tabler/checks";
+import IconDatabaseOff from "~icons/tabler/database-off";
+import IconFileAnalytics from "~icons/tabler/file-analytics";
+import IconPencilPlus from "~icons/tabler/pencil-plus";
+import IconShoppingCart from "~icons/tabler/shopping-cart";
+
 ChartJS.register(
   Title,
   Tooltip,
@@ -2309,6 +2380,38 @@ const getRatioColor = (ratio: number) => {
   return "success";
 };
 
+const iconMap: Record<string, FunctionalComponent> = {
+  "mdi-file-document-edit-outline": IconFilePencil,
+  "mdi-file-document-edit": IconFilePencil,
+  "mdi-printer-alert": IconPrinter,
+  "mdi-printer-3d-nozzle": IconPrinter,
+  "mdi-receipt-text-clock-outline": IconReceipt2,
+  "mdi-receipt-text": IconReceipt2,
+  "mdi-receipt": IconReceipt,
+  "mdi-handshake-outline": IconHandshake,
+  "mdi-file-clock-outline": IconFileTime,
+  "mdi-format-list-checks": IconListCheck,
+  "mdi-package-variant-closed-plus": IconPackageImport,
+  "mdi-package-variant": IconPackage,
+  "mdi-package-variant-closed": IconPackage,
+  "mdi-truck-delivery-outline": IconTruckDelivery,
+  "mdi-truck-delivery": IconTruckDelivery,
+  "mdi-dolly": IconTruckLoading,
+  "mdi-keyboard-return": IconArrowBackUp,
+  "mdi-target": IconTarget,
+  "mdi-cash-multiple": IconCash,
+  "mdi-database-plus": IconDatabasePlus,
+  "mdi-finance": IconReportMoney,
+  "mdi-account": IconUser,
+  "mdi-warehouse": IconBuildingWarehouse,
+  "mdi-star": IconStar,
+};
+
+const resolveIcon = (name?: string): FunctionalComponent => {
+  if (name && iconMap[name]) return iconMap[name];
+  return IconLayoutGrid;
+};
+
 // Computed property untuk menentukan warna & pesan status
 const healthStatus = computed(() => {
   const score = Number(paretoStats.value.score);
@@ -2316,14 +2419,14 @@ const healthStatus = computed(() => {
   if (score < 100) {
     return {
       color: "error", // MERAH
-      icon: "mdi-alert-octagon",
+      icon: IconAlertOctagon,
       text: "KRITIS (Kurang)",
       desc: "Stok tidak cukup untuk memenuhi target buffer toko.",
     };
   } else if (score >= 200) {
     return {
       color: "success", // HIJAU
-      icon: "mdi-check-decagram",
+      icon: IconCircleCheck,
       text: "AMAN (Surplus)",
       desc: "Stok melimpah, siap supply dalam jumlah besar.",
     };
@@ -2331,7 +2434,7 @@ const healthStatus = computed(() => {
     // Range 100 - 199
     return {
       color: "warning", // KUNING
-      icon: "mdi-alert",
+      icon: IconAlertTriangle,
       text: "STANDAR (Cukup)",
       desc: "Stok pas-pasan sesuai target minimal.",
     };
@@ -2351,10 +2454,10 @@ const getMenuColor = (iconName: string, index: number) => {
 };
 
 // Menentukan ikon berdasarkan perbandingan rata-rata bulan ini vs bulan lalu
-const getTrendIcon = (item: ItemTrend): string => {
-  if (item.avg_now > item.avg_min_1) return "mdi-trending-up";
-  if (item.avg_now < item.avg_min_1) return "mdi-trending-down";
-  return "mdi-minus";
+const getTrendIcon = (item: ItemTrend): FunctionalComponent => {
+  if (item.avg_now > item.avg_min_1) return IconTrendingUp;
+  if (item.avg_now < item.avg_min_1) return IconTrendingDown;
+  return IconMinus;
 };
 
 // Menentukan warna ikon (Hijau untuk naik, Merah untuk turun)
@@ -2493,18 +2596,18 @@ const getStatusColor = (status: string) => {
   }
 };
 
-const getStatusIcon = (status: string) => {
+const getStatusIcon = (status: string): FunctionalComponent => {
   switch (status) {
     case "Antri":
-      return "mdi-clock-outline";
+      return IconClock;
     case "Packing":
-      return "mdi-package-variant-closed";
+      return IconPackage;
     case "Kirim":
-      return "mdi-truck-delivery";
+      return IconTruckDelivery;
     case "Selesai":
-      return "mdi-check-circle";
+      return IconCircleCheck;
     default:
-      return "mdi-help";
+      return IconHelp;
   }
 };
 
@@ -2564,16 +2667,16 @@ const lostOrderForm = reactive({
 });
 
 const alasanList = [
-  { id: "Stok Kosong", icon: "mdi-package-variant-remove", color: "orange-darken-2" },
-  { id: "Harga Mahal", icon: "mdi-currency-usd", color: "green-darken-1" },
-  { id: "Masih Cari-cari", icon: "mdi-magnify", color: "light-blue-darken-1" },
-  { id: "Masih Pikir-pikir", icon: "mdi-comment-processing-outline", color: "grey-darken-2" },
-  { id: "Tidak Cocok", icon: "mdi-cancel", color: "red-darken-1" },
-  { id: "Tidak Ada Budget", icon: "mdi-credit-card-off-outline", color: "cyan-darken-2" },
-  { id: "Beli di Tempat Lain", icon: "mdi-shopping", color: "blue-darken-1" },
-  { id: "Salah Toko", icon: "mdi-map-marker-question-outline", color: "pink-darken-1" },
-  { id: "Tunggu Terlalu Lama", icon: "mdi-clock-outline", color: "orange-darken-1" },
-  { id: "Lainnya", icon: "mdi-help-circle-outline", color: "orange-darken-2" },
+  { id: "Stok Kosong", icon: IconPackageOff, color: "orange-darken-2" },
+  { id: "Harga Mahal", icon: IconCoin, color: "green-darken-1" },
+  { id: "Masih Cari-cari", icon: IconSearch, color: "light-blue-darken-1" },
+  { id: "Masih Pikir-pikir", icon: IconMessageCircle, color: "grey-darken-2" },
+  { id: "Tidak Cocok", icon: IconBan, color: "red-darken-1" },
+  { id: "Tidak Ada Budget", icon: IconCreditCardOff, color: "cyan-darken-2" },
+  { id: "Beli di Tempat Lain", icon: IconShoppingBag, color: "blue-darken-1" },
+  { id: "Salah Toko", icon: IconMapPinOff, color: "pink-darken-1" },
+  { id: "Tunggu Terlalu Lama", icon: IconClock, color: "orange-darken-1" },
+  { id: "Lainnya", icon: IconHelpCircle, color: "orange-darken-2" },
 ];
 
 const openLostOrder = () => {
@@ -2817,7 +2920,7 @@ onUnmounted(() => {
               v-if="authStore.user?.cabang === 'KDC'"
               class="dash-btn"
               variant="flat"
-              prepend-icon="mdi-google-analytics"
+              :prepend-icon="IconChartDots"
               @click="showTrackingAnalytics = true"
             >
               Traffic tracking
@@ -2825,7 +2928,7 @@ onUnmounted(() => {
             <v-btn
               class="dash-btn"
               variant="flat"
-              prepend-icon="mdi-book-open-variant"
+              :prepend-icon="IconBook"
               @click="showJuknis = true"
             >
               Panduan alur penjualan
@@ -2833,7 +2936,7 @@ onUnmounted(() => {
             <v-btn
               class="dash-btn dash-btn--primary"
               variant="flat"
-              prepend-icon="mdi-package-variant-closed"
+              :prepend-icon="IconPackage"
               @click="isRealStockOpen = true"
             >
               Stok real toko (sisa kuota)
@@ -2900,9 +3003,9 @@ onUnmounted(() => {
                         class="trend-badge up"
                         style="top: 4px; right: 4px"
                       >
-                        <v-icon size="x-small">mdi-arrow-up</v-icon>
+                        <v-icon :icon="IconArrowUp" size="x-small" />
                       </div>
-                      <v-icon color="green" size="24" class="mb-1">mdi-cash-multiple</v-icon>
+
                       <div class="text-h6 font-weight-bold text-green-darken-2">
                         <span v-if="isLoadingStats && animatedSales === 0">...</span>
                         <span v-else>{{ formatRupiah(Number(animatedSales.toFixed(0))) }}</span>
@@ -2916,7 +3019,7 @@ onUnmounted(() => {
                         >{{ Math.round(animatedQty) }} pcs</v-chip
                       >
                       <div class="text-caption text-grey-darken-1 mt-1">Penjualan Hari Ini</div>
-                      <v-icon size="x-small" color="grey" class="mt-1">mdi-chevron-down</v-icon>
+                      <v-icon :icon="IconChevronDown" size="x-small" color="grey" class="mt-1" />
                     </v-card-text>
                   </v-card>
                 </template>
@@ -2975,9 +3078,9 @@ onUnmounted(() => {
                     class="trend-badge up"
                     style="top: 4px; right: 4px"
                   >
-                    <v-icon size="x-small">mdi-arrow-up</v-icon>
+                    <v-icon :icon="IconArrowUp" size="x-small" />
                   </div>
-                  <v-icon color="green" size="24" class="mb-1">mdi-cash-multiple</v-icon>
+
                   <div class="text-h6 font-weight-bold text-green-darken-2">
                     <span v-if="isLoadingStats && animatedSales === 0">...</span>
                     <span v-else>{{ formatRupiah(Number(animatedSales.toFixed(0))) }}</span>
@@ -3001,7 +3104,6 @@ onUnmounted(() => {
                 <v-card-text
                   class="text-center pa-2 d-flex flex-column justify-center align-center h-100"
                 >
-                  <v-icon color="blue" size="24">mdi-receipt</v-icon>
                   <div class="text-h5 font-weight-bold text-blue-darken-2 my-1">
                     <span v-if="isLoadingStats">...</span>
                     <span v-else>{{ Math.round(animatedTx) }}</span>
@@ -3026,7 +3128,7 @@ onUnmounted(() => {
                 >
                 <v-card-text class="text-center pa-2 d-flex flex-column justify-center">
                   <div class="d-flex align-center justify-center mb-1">
-                    <v-icon size="16" class="mr-1">{{ healthStatus.icon }}</v-icon>
+                    <v-icon :icon="healthStatus.icon" size="16" class="mr-1" />
                     <span class="text-caption font-weight-medium">{{
                       authStore.user?.cabang === "KDC"
                         ? "Kesiapan supply pareto (DC)"
@@ -3079,7 +3181,6 @@ onUnmounted(() => {
                     variant="flat"
                   >
                     <v-card-text class="text-center pa-2">
-                      <v-icon color="light-blue" size="24" class="mb-1">mdi-warehouse</v-icon>
                       <div class="text-h6 font-weight-bold text-light-blue-darken-2">
                         <span v-if="isLoadingStock && animatedTotalStock === 0">...</span>
                         <span v-else>{{
@@ -3087,7 +3188,7 @@ onUnmounted(() => {
                         }}</span>
                       </div>
                       <div class="text-caption text-grey-darken-1">Total Stok (Semua Cabang)</div>
-                      <v-icon size="x-small" color="grey" class="mt-1">mdi-chevron-down</v-icon>
+                      <v-icon :icon="IconChevronDown" size="x-small" color="grey" class="mt-1" />
                     </v-card-text>
                   </v-card>
                 </template>
@@ -3131,9 +3232,6 @@ onUnmounted(() => {
                 variant="flat"
               >
                 <v-card-text class="text-center pa-2">
-                  <v-icon color="light-blue" size="24" class="mb-1"
-                    >mdi-package-variant-closed</v-icon
-                  >
                   <div class="text-h6 font-weight-bold text-light-blue-darken-2">
                     <span v-if="isLoadingStock && animatedTotalStock === 0">...</span>
                     <span v-else>{{ Math.round(animatedTotalStock).toLocaleString("id-ID") }}</span>
@@ -3152,10 +3250,10 @@ onUnmounted(() => {
                     class="d-flex justify-center ga-2 mt-1 pt-1 border-t w-100"
                   >
                     <span class="text-caption text-success font-weight-bold">
-                      <v-icon size="x-small" start>mdi-arrow-up</v-icon>{{ stats.todayStokIn }}
+                      <v-icon :icon="IconArrowUp" size="x-small" start />{{ stats.todayStokIn }}
                     </span>
                     <span class="text-caption text-error font-weight-bold">
-                      <v-icon size="x-small" start>mdi-arrow-down</v-icon>{{ stats.todayStokOut }}
+                      <v-icon :icon="IconArrowDown" size="x-small" start />{{ stats.todayStokOut }}
                     </span>
                   </div>
                 </v-card-text>
@@ -3178,9 +3276,6 @@ onUnmounted(() => {
                     variant="flat"
                   >
                     <v-card-text class="text-center pa-2">
-                      <v-icon color="orange-darken-1" size="24" class="mb-1"
-                        >mdi-clock-alert-outline</v-icon
-                      >
                       <div class="text-h6 font-weight-bold text-orange-darken-2 text-truncate">
                         <span v-if="isLoadingPiutang">...</span>
                         <span v-else>{{ formatRupiah(Number(animatedPiutang.toFixed(0))) }}</span>
@@ -3264,18 +3359,13 @@ onUnmounted(() => {
             class="mb-1 dashboard-tabs"
             show-arrows
           >
-            <v-tab value="beranda" class="text-caption text-sm-body-2">
-              <v-icon start size="small">mdi-home-outline</v-icon>
-              Beranda
-            </v-tab>
+            <v-tab value="beranda" class="text-caption text-sm-body-2"> Beranda </v-tab>
 
             <v-tab v-if="!isWarehouseUser" value="penjualan" class="text-caption text-sm-body-2">
-              <v-icon start size="small">mdi-chart-line</v-icon>
               Penjualan
             </v-tab>
 
             <v-tab value="stok" class="text-caption text-sm-body-2">
-              <v-icon start size="small">mdi-package-variant</v-icon>
               Stok
               <v-chip
                 v-if="lowStockCount > 0"
@@ -3287,13 +3377,9 @@ onUnmounted(() => {
               >
             </v-tab>
 
-            <v-tab value="operasional" class="text-caption text-sm-body-2">
-              <v-icon start size="small">mdi-cog-outline</v-icon>
-              Operasional
-            </v-tab>
+            <v-tab value="operasional" class="text-caption text-sm-body-2"> Operasional </v-tab>
 
             <v-tab v-if="!isWarehouseUser" value="keuangan" class="text-caption text-sm-body-2">
-              <v-icon start size="small">mdi-cash-multiple</v-icon>
               Keuangan
             </v-tab>
           </v-tabs>
@@ -3313,7 +3399,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-blue-grey-lighten-5 text-blue-grey-darken-3 py-2"
                     >
-                      <v-icon class="mr-2" color="primary" size="small">mdi-history</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Sering Diakses</span>
                     </v-card-title>
                     <v-card-text class="pa-4">
@@ -3348,7 +3433,7 @@ onUnmounted(() => {
                                 elevation="0"
                                 class="mb-1"
                               >
-                                <v-icon size="22">{{ menu.icon || "mdi-star" }}</v-icon>
+                                <v-icon :icon="resolveIcon(menu.icon)" size="22" />
                               </v-btn>
                             </template>
                           </v-tooltip>
@@ -3368,7 +3453,6 @@ onUnmounted(() => {
                 <v-col v-if="!isWarehouseUser" cols="12" lg="4">
                   <v-card elevation="2" class="bg-surface fill-height">
                     <v-card-title class="d-flex align-center py-2">
-                      <v-icon class="mr-2" color="info" size="small">mdi-bell-ring-outline</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Perlu Tindakan</span>
                     </v-card-title>
                     <v-card-text class="pa-3">
@@ -3376,7 +3460,7 @@ onUnmounted(() => {
                         <v-progress-circular indeterminate color="primary" size="28" />
                       </div>
                       <div v-else-if="pendingActions.length === 0" class="text-center pa-4">
-                        <v-icon size="40" color="success">mdi-check-all</v-icon>
+                        <v-icon :icon="IconChecks" size="40" color="success" />
                         <div class="mt-2 text-caption text-medium-emphasis">Semua beres!</div>
                       </div>
                       <v-list v-else dense bg-color="transparent">
@@ -3391,7 +3475,7 @@ onUnmounted(() => {
                           >
                             <template #prepend>
                               <v-avatar
-                                :icon="item.icon"
+                                :icon="resolveIcon(item.icon)"
                                 color="info"
                                 variant="flat"
                                 size="32"
@@ -3424,7 +3508,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-indigo-lighten-5 text-indigo-darken-4 py-2"
                     >
-                      <v-icon class="mr-2" color="indigo" size="small">mdi-truck-clock</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Status Kiriman</span>
                       <v-spacer />
                       <v-btn
@@ -3432,7 +3515,7 @@ onUnmounted(() => {
                         variant="text"
                         color="indigo"
                         @click="activeTab = 'operasional'"
-                        append-icon="mdi-chevron-right"
+                        :append-icon="IconChevronRight"
                         >Detail</v-btn
                       >
                     </v-card-title>
@@ -3483,8 +3566,7 @@ onUnmounted(() => {
                     <v-card-title class="py-3 px-4 border-b">
                       <div class="d-flex align-center justify-space-between w-100">
                         <div class="d-flex align-center text-primary font-weight-bold">
-                          <v-icon class="mr-2" color="primary">mdi-chart-timeline-variant</v-icon
-                          >Grafik Penjualan
+                          Grafik Penjualan
                         </div>
                         <div class="bg-surface-variant rounded-lg pa-1 d-none d-sm-flex">
                           <v-btn-toggle
@@ -3500,21 +3582,21 @@ onUnmounted(() => {
                               size="small"
                               :color="chartType === 'bar' ? 'primary' : 'medium-emphasis'"
                               class="rounded-s-lg"
-                              ><v-icon>mdi-chart-bar</v-icon></v-btn
-                            >
+                              ><v-icon :icon="IconChartBar"
+                            /></v-btn>
                             <v-btn
                               value="line"
                               size="small"
                               :color="chartType === 'line' ? 'primary' : 'medium-emphasis'"
-                              ><v-icon>mdi-chart-line</v-icon></v-btn
-                            >
+                              ><v-icon :icon="IconChartLine"
+                            /></v-btn>
                             <v-btn
                               value="area"
                               size="small"
                               :color="chartType === 'area' ? 'primary' : 'medium-emphasis'"
                               class="rounded-e-lg"
-                              ><v-icon>mdi-chart-bell-curve-cumulative</v-icon></v-btn
-                            >
+                              ><v-icon :icon="IconChartAreaLine"
+                            /></v-btn>
                           </v-btn-toggle>
                         </div>
                       </div>
@@ -3555,7 +3637,7 @@ onUnmounted(() => {
                             density="compact"
                             variant="outlined"
                             hide-details
-                            prepend-inner-icon="mdi-store-outline"
+                            :prepend-inner-icon="IconBuildingStore"
                             bg-color="surface"
                             class="filter-input-select"
                             :readonly="authStore.user?.cabang !== 'KDC'"
@@ -3617,7 +3699,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-blue-lighten-5 text-blue-darken-3 py-2"
                     >
-                      <v-icon class="mr-2" color="primary" size="small">mdi-target</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Pencapaian Target</span>
                     </v-card-title>
                     <v-card-text class="pa-4">
@@ -3650,9 +3731,12 @@ onUnmounted(() => {
                                   :style="{ color: getProgressColor(targetPercentage) }"
                                 >
                                   {{ targetPercentage.toFixed(2) }}% dari target
-                                  <v-icon v-if="isOverTarget" size="small" color="success"
-                                    >mdi-arrow-up-bold</v-icon
-                                  >
+                                  <v-icon
+                                    :icon="IconArrowUp"
+                                    v-if="isOverTarget"
+                                    size="small"
+                                    color="success"
+                                  ></v-icon>
                                 </div>
                               </v-card-text>
                             </v-card>
@@ -3680,9 +3764,6 @@ onUnmounted(() => {
                       class="d-flex align-center justify-space-between bg-amber-lighten-5 py-2 pr-2 text-amber-darken-4"
                     >
                       <div class="d-flex align-center">
-                        <v-icon class="mr-2" color="amber-darken-2" size="small"
-                          >mdi-star-circle-outline</v-icon
-                        >
                         <span class="text-subtitle-2 font-weight-bold">Produk Terlaris</span>
                       </div>
                       <div
@@ -3767,7 +3848,6 @@ onUnmounted(() => {
                       class="d-flex align-center justify-space-between bg-green-lighten-5 text-green-darken-4 py-2"
                     >
                       <div class="d-flex align-center">
-                        <v-icon class="mr-2" color="success" size="small">mdi-point-of-sale</v-icon>
                         <span class="text-subtitle-2 font-weight-bold">Penjualan Terbaru</span>
                       </div>
                       <v-btn
@@ -3775,7 +3855,7 @@ onUnmounted(() => {
                         variant="text"
                         color="success"
                         to="/transaksi/penjualan/invoice"
-                        append-icon="mdi-chevron-right"
+                        :append-icon="IconChevronRight"
                         >Lihat Semua</v-btn
                       >
                     </v-card-title>
@@ -3784,7 +3864,7 @@ onUnmounted(() => {
                         <v-progress-circular indeterminate color="success" size="36" />
                       </div>
                       <div v-else-if="recentTransactions.length === 0" class="text-center pa-6">
-                        <v-icon size="48" color="grey">mdi-receipt-text-outline</v-icon>
+                        <v-icon :icon="IconReceipt2" size="48" color="grey" />
                         <div class="mt-2 text-caption text-medium-emphasis">
                           Belum ada transaksi hari ini
                         </div>
@@ -3803,10 +3883,8 @@ onUnmounted(() => {
                             >
                               <template #prepend>
                                 <v-avatar color="success-lighten-1" size="36"
-                                  ><v-icon color="white" size="small"
-                                    >mdi-cart-check</v-icon
-                                  ></v-avatar
-                                >
+                                  ><v-icon :icon="IconShoppingCart" color="white" size="small"
+                                /></v-avatar>
                               </template>
                               <v-list-item-title class="font-weight-bold text-caption">{{
                                 transaction.customer
@@ -3839,7 +3917,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-purple-lighten-5 text-purple-darken-4 py-2"
                     >
-                      <v-icon class="mr-2" color="purple" size="small">mdi-trophy-outline</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Ranking Performa Cabang</span>
                       <v-spacer />
                       <v-chip
@@ -3922,7 +3999,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-teal-lighten-5 py-2 text-teal-darken-4"
                     >
-                      <v-icon class="mr-2" color="teal" size="small">mdi-chart-pie</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Kontribusi Omset Cabang</span>
                     </v-card-title>
                     <v-card-text class="pa-4">
@@ -3947,9 +4023,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex flex-wrap align-center bg-blue-grey-lighten-5 py-2 px-3 text-blue-grey-darken-3 gap-2"
                     >
-                      <v-icon class="mr-2" color="primary" size="small"
-                        >mdi-chart-bar-stacked</v-icon
-                      >
                       <span class="text-subtitle-2 font-weight-bold mr-auto">
                         Penjualan Rendah (&lt; 20 pcs)
                       </span>
@@ -3982,7 +4055,7 @@ onUnmounted(() => {
                         <v-btn
                           color="success"
                           size="small"
-                          prepend-icon="mdi-file-excel"
+                          :prepend-icon="IconFileSpreadsheet"
                           variant="flat"
                           @click="exportLowStockSales"
                           >Export</v-btn
@@ -4042,7 +4115,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex flex-wrap align-center bg-teal-lighten-5 py-2 px-3 text-teal-darken-4 gap-2"
                     >
-                      <v-icon class="mr-2" color="teal" size="small">mdi-new-box</v-icon>
                       <span class="text-subtitle-2 font-weight-bold mr-auto"
                         >Trend Sesional / New Arrival</span
                       >
@@ -4075,7 +4147,7 @@ onUnmounted(() => {
                         <v-btn
                           color="success"
                           size="small"
-                          prepend-icon="mdi-file-excel"
+                          :prepend-icon="IconFileSpreadsheet"
                           variant="flat"
                           @click="exportSeasonalSales"
                           >Export</v-btn
@@ -4132,9 +4204,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex flex-wrap align-center bg-red-lighten-5 py-2 px-3 text-red-darken-4 gap-2"
                     >
-                      <v-icon class="mr-2" color="error" size="small"
-                        >mdi-archive-clock-outline</v-icon
-                      >
                       <span class="text-subtitle-2 font-weight-bold mr-auto">
                         Dead Stock &amp; Pergerakan Stok — Klasifikasi 4 Tier
                       </span>
@@ -4158,7 +4227,7 @@ onUnmounted(() => {
                         size="small"
                         variant="tonal"
                         color="error"
-                        prepend-icon="mdi-open-in-new"
+                        :prepend-icon="IconExternalLink"
                         :to="'/laporan/stok/dead-stok'"
                         >Detail Lengkap</v-btn
                       >
@@ -4490,9 +4559,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-blue-lighten-5 py-2 text-blue-darken-3"
                     >
-                      <v-icon class="mr-2" color="primary" size="small"
-                        >mdi-chart-line-variant</v-icon
-                      >
                       <span class="text-subtitle-2 font-weight-bold">Trend Penjualan Item</span>
                       <v-spacer />
                       <div class="d-flex align-center ga-2">
@@ -4513,7 +4579,7 @@ onUnmounted(() => {
                         <v-btn
                           color="success"
                           size="small"
-                          prepend-icon="mdi-file-excel"
+                          :prepend-icon="IconFileSpreadsheet"
                           variant="flat"
                           @click="exportTrendPenjualan"
                           >Export</v-btn
@@ -4585,7 +4651,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-orange-lighten-5 text-orange-darken-4 py-2"
                     >
-                      <v-icon class="mr-2" color="warning" size="small">mdi-alert-circle</v-icon>
                       <span class="text-subtitle-2 font-weight-bold">Stok Menipis</span>
                       <v-chip
                         v-if="!isLoadingLowStock && lowStockProducts.length > 0"
@@ -4601,7 +4666,7 @@ onUnmounted(() => {
                         <v-progress-circular indeterminate color="warning" size="48" />
                       </div>
                       <div v-else-if="lowStockProducts.length === 0" class="text-center pa-8">
-                        <v-icon size="56" color="success">mdi-check-circle-outline</v-icon>
+                        <v-icon :icon="IconCircleCheck" size="56" color="success" />
                         <div class="mt-2 text-subtitle-2">Stok Aman!</div>
                       </div>
                       <div v-else>
@@ -4647,7 +4712,7 @@ onUnmounted(() => {
                                     ><v-icon
                                       start
                                       size="x-small"
-                                      icon="mdi-barcode"
+                                      :icon="IconBarcode"
                                       class="mr-1"
                                     />{{ product.BARCODE }}</span
                                   >
@@ -4666,7 +4731,7 @@ onUnmounted(() => {
                                     <v-icon
                                       size="x-small"
                                       start
-                                      icon="mdi-speedometer"
+                                      :icon="IconGauge"
                                       class="mr-1"
                                     />Laku: {{ Number(product.AVG_SALE).toFixed(1) }} /bln
                                   </div>
@@ -4681,7 +4746,7 @@ onUnmounted(() => {
                           block
                           class="mt-4"
                           to="/laporan/stok/real-time"
-                          prepend-icon="mdi-file-chart-outline"
+                          :prepend-icon="IconFileAnalytics"
                           >Lihat Laporan Lengkap</v-btn
                         >
                       </div>
@@ -4693,9 +4758,12 @@ onUnmounted(() => {
                 <v-col cols="12" md="6">
                   <v-card elevation="2" class="bg-surface fill-height">
                     <v-card-title class="d-flex align-center py-2" :color="healthStatus.color">
-                      <v-icon class="mr-2" :color="healthStatus.color" size="small">{{
-                        healthStatus.icon
-                      }}</v-icon>
+                      <v-icon
+                        class="mr-2"
+                        :icon="healthStatus.icon"
+                        :color="healthStatus.color"
+                        size="small"
+                      />
                       <span class="text-subtitle-2 font-weight-bold">Kesiapan Stok Pareto</span>
                       <v-spacer />
                       <v-btn
@@ -4765,9 +4833,6 @@ onUnmounted(() => {
                       </div>
                       <div v-else class="d-flex align-center justify-space-between w-100">
                         <div class="d-flex align-center">
-                          <v-icon size="40" class="mr-4" color="deep-orange"
-                            >mdi-archive-arrow-down-outline</v-icon
-                          >
                           <div>
                             <div class="text-caption text-deep-orange font-weight-bold">
                               Nilai Stok Stagnan (30 Hari)
@@ -4798,9 +4863,6 @@ onUnmounted(() => {
                       class="d-flex flex-column flex-sm-row align-start align-sm-center bg-red-lighten-5 py-2 gap-2 pr-2 text-red-darken-4"
                     >
                       <div class="d-flex align-center flex-grow-1">
-                        <v-icon class="mr-2" color="red" size="small"
-                          >mdi-close-octagon-outline</v-icon
-                        >
                         <span class="text-subtitle-2 font-weight-bold"
                           >Stok Kosong Store (0 Pcs)</span
                         >
@@ -4826,7 +4888,7 @@ onUnmounted(() => {
                           density="compact"
                           variant="outlined"
                           label="Cari Barang..."
-                          prepend-inner-icon="mdi-magnify"
+                          :prepend-inner-icon="IconSearch"
                           hide-details
                           bg-color="surface"
                           single-line
@@ -4841,7 +4903,7 @@ onUnmounted(() => {
                           :disabled="stokKosongList.length === 0"
                           @click="exportStokKosong"
                         >
-                          <v-icon>mdi-file-excel</v-icon>
+                          <v-icon :icon="IconFileSpreadsheet" />
                           <span class="d-none d-sm-inline ml-1">Export</span>
                         </v-btn>
                       </div>
@@ -4859,7 +4921,7 @@ onUnmounted(() => {
                         v-else-if="stokKosongList.length === 0"
                         class="text-center pa-8 text-medium-emphasis"
                       >
-                        <v-icon size="48" class="mb-2">mdi-check-circle-outline</v-icon>
+                        <v-icon :icon="IconCircleCheck" size="48" class="mb-2" />
                         <div class="text-caption">Tidak ada stok kosong sesuai pencarian.</div>
                       </div>
                       <v-data-table
@@ -4942,9 +5004,6 @@ onUnmounted(() => {
                       class="d-flex flex-column flex-sm-row align-start align-sm-center bg-deep-orange-lighten-5 py-2 gap-2 pr-2 text-deep-orange-darken-4"
                     >
                       <div class="d-flex align-center flex-grow-1">
-                        <v-icon class="mr-2" color="deep-orange" size="small"
-                          >mdi-alert-octagon-outline</v-icon
-                        >
                         <span class="text-subtitle-2 font-weight-bold"
                           >Stok Kosong — Barang Fast Moving</span
                         >
@@ -4977,7 +5036,7 @@ onUnmounted(() => {
                           density="compact"
                           variant="outlined"
                           label="Cari Barang..."
-                          prepend-inner-icon="mdi-magnify"
+                          :prepend-inner-icon="IconSearch"
                           hide-details
                           bg-color="surface"
                           single-line
@@ -4992,7 +5051,7 @@ onUnmounted(() => {
                           :disabled="stokKosongFastMovingList.length === 0"
                           @click="exportStokKosongFastMoving"
                         >
-                          <v-icon>mdi-file-excel</v-icon>
+                          <v-icon :icon="IconFileSpreadsheet" />
                           <span class="d-none d-sm-inline ml-1">Export</span>
                         </v-btn>
                       </div>
@@ -5009,7 +5068,7 @@ onUnmounted(() => {
                         v-else-if="stokKosongFastMovingList.length === 0"
                         class="text-center pa-8 text-medium-emphasis"
                       >
-                        <v-icon size="48" class="mb-2">mdi-check-circle-outline</v-icon>
+                        <v-icon :icon="IconCircleCheck" size="48" class="mb-2" />
                         <div class="text-caption">
                           Tidak ada stok kosong dari barang fast moving.
                         </div>
@@ -5130,12 +5189,11 @@ onUnmounted(() => {
                 <v-card-title
                   class="d-flex align-center bg-indigo-lighten-5 text-indigo-darken-4 py-3"
                 >
-                  <v-icon class="mr-2" color="indigo">mdi-truck-clock</v-icon>
                   <span class="text-subtitle-1 font-weight-bold">Jadwal Kirim ke Toko (SJ)</span>
                   <v-spacer />
                   <v-btn
                     v-if="isWarehouseUser"
-                    icon="mdi-plus"
+                    :icon="IconPlus"
                     size="x-small"
                     color="indigo"
                     variant="flat"
@@ -5181,7 +5239,7 @@ onUnmounted(() => {
                             <v-menu transition="fade-transition">
                               <template v-slot:activator="{ props }">
                                 <v-btn
-                                  icon="mdi-pencil"
+                                  :icon="IconPencil"
                                   variant="text"
                                   size="x-small"
                                   v-bind="props"
@@ -5238,7 +5296,6 @@ onUnmounted(() => {
                 <v-card-title
                   class="d-flex flex-wrap align-center bg-blue-grey-lighten-5 py-3 text-blue-grey-darken-3 gap-2"
                 >
-                  <v-icon class="mr-2" color="blue-grey-darken-1">mdi-robot-outline</v-icon>
                   <span class="text-subtitle-1 font-weight-bold"
                     >Analisis Permintaan Otomatis (Auto Replenishment)</span
                   >
@@ -5407,7 +5464,6 @@ onUnmounted(() => {
                 <v-card-title
                   class="d-flex flex-wrap align-center bg-deep-purple-lighten-5 py-3 text-deep-purple-darken-4 gap-2"
                 >
-                  <v-icon class="mr-2" color="deep-purple">mdi-tshirt-crew</v-icon>
                   <span class="text-subtitle-1 font-weight-bold">Monitoring Antrian Bordir</span>
                   <v-spacer />
                   <div
@@ -5503,7 +5559,7 @@ onUnmounted(() => {
                         </td>
                         <td v-if="canEditBordir" class="text-center">
                           <v-btn
-                            icon="mdi-pencil"
+                            :icon="IconPencil"
                             variant="text"
                             size="x-small"
                             color="primary"
@@ -5533,9 +5589,6 @@ onUnmounted(() => {
                 <v-card-title
                   class="d-flex flex-wrap align-center bg-cyan-lighten-5 py-3 text-cyan-darken-4 gap-2"
                 >
-                  <v-icon class="mr-2" color="cyan-darken-2"
-                    >mdi-file-document-check-outline</v-icon
-                  >
                   <span class="text-subtitle-1 font-weight-bold">SPK Belum Diapprove</span>
                   <v-spacer />
                   <div
@@ -5660,7 +5713,6 @@ onUnmounted(() => {
                 <v-card-title
                   class="d-flex align-center bg-blue-grey-lighten-5 text-blue-grey-darken-3 py-2"
                 >
-                  <v-icon class="mr-2" color="primary" size="small">mdi-warehouse</v-icon>
                   <span class="text-subtitle-2 font-weight-bold">Menu Operasional Gudang</span>
                 </v-card-title>
                 <v-card-text class="pa-4">
@@ -5685,7 +5737,7 @@ onUnmounted(() => {
                             class="mb-1 transition-swing"
                             elevation="2"
                           >
-                            <v-icon size="24">{{ menu.icon || "mdi-star" }}</v-icon>
+                            <v-icon :icon="resolveIcon(menu.icon)" size="24" />
                           </v-btn>
                         </template>
                       </v-tooltip>
@@ -5709,7 +5761,6 @@ onUnmounted(() => {
               <v-row v-if="authStore.user?.cabang === 'KDC'" class="mb-4">
                 <v-col cols="12" class="pb-0">
                   <div class="d-flex align-center">
-                    <v-icon color="deep-purple" class="mr-2">mdi-finance</v-icon>
                     <span class="text-subtitle-1 font-weight-bold"
                       >Executive Dashboard Keuangan</span
                     >
@@ -5728,7 +5779,6 @@ onUnmounted(() => {
                     <v-card-text class="pa-4">
                       <div class="d-flex justify-space-between align-center mb-2">
                         <span class="text-subtitle-2 text-medium-emphasis">Penjualan (Omset)</span>
-                        <v-icon color="info" size="24">mdi-cart-outline</v-icon>
                       </div>
                       <div v-if="isLoadingCashflow" class="text-center py-2">
                         <v-progress-circular indeterminate color="info" size="24" />
@@ -5780,7 +5830,6 @@ onUnmounted(() => {
                     <v-card-text class="pa-4">
                       <div class="d-flex justify-space-between align-center mb-2">
                         <span class="text-subtitle-2 text-medium-emphasis">Operasional (PC)</span>
-                        <v-icon color="warning" size="24">mdi-store-minus</v-icon>
                       </div>
                       <div v-if="isLoadingCashflow" class="text-center py-2">
                         <v-progress-circular indeterminate color="warning" size="24" />
@@ -5811,9 +5860,6 @@ onUnmounted(() => {
                             labaData.labaBersih < 0 ? 'text-error' : 'text-deep-purple-darken-2'
                           "
                           >Laba Bersih (Net)</span
-                        >
-                        <v-icon :color="labaData.labaBersih < 0 ? 'error' : 'deep-purple'" size="24"
-                          >mdi-cash-fast</v-icon
                         >
                       </div>
                       <div v-if="isLoadingCashflow" class="text-center py-2">
@@ -5847,9 +5893,6 @@ onUnmounted(() => {
                     <v-card-title
                       class="d-flex align-center bg-orange-lighten-5 text-orange-darken-4 py-2"
                     >
-                      <v-icon class="mr-2" color="orange-darken-1" size="small"
-                        >mdi-clock-alert-outline</v-icon
-                      >
                       <span class="text-subtitle-2 font-weight-bold">{{
                         authStore.user?.cabang === "KDC"
                           ? "Piutang per Cabang"
@@ -5895,9 +5938,12 @@ onUnmounted(() => {
                             <span class="text-caption font-weight-bold text-orange-darken-2">
                               {{ formatRupiah(item.sisa_piutang) }}
                             </span>
-                            <v-icon size="small" color="grey" class="ml-1"
-                              >mdi-chevron-right</v-icon
-                            >
+                            <v-icon
+                              :icon="IconChevronRight"
+                              size="small"
+                              color="grey"
+                              class="ml-1"
+                            />
                           </template>
                         </v-list-item>
                       </v-list>
@@ -5944,9 +5990,6 @@ onUnmounted(() => {
                         class="bg-orange-darken-2 px-4 py-2 d-flex justify-space-between align-center"
                       >
                         <span class="text-caption font-weight-bold text-white">
-                          <v-icon size="small" color="white" class="mr-1"
-                            >mdi-file-document-multiple</v-icon
-                          >
                           Rincian Invoice:
                           {{
                             piutangBreakdown.find((c) => c.cabang_kode === selectedCabangPiutang)
@@ -5954,7 +5997,7 @@ onUnmounted(() => {
                           }}
                         </span>
                         <v-btn
-                          icon="mdi-close"
+                          :icon="IconX"
                           size="x-small"
                           variant="text"
                           color="white"
@@ -6010,9 +6053,12 @@ onUnmounted(() => {
                     </div>
 
                     <div v-else class="h-100 d-flex flex-column justify-center align-center pa-8">
-                      <v-icon size="56" color="orange-lighten-2" class="mb-4"
-                        >mdi-cash-clock</v-icon
-                      >
+                      <v-icon
+                        :icon="IconReportMoney"
+                        size="56"
+                        color="orange-lighten-2"
+                        class="mb-4"
+                      />
                       <div class="text-h4 font-weight-bold text-orange-darken-2 mb-2">
                         {{ formatRupiah(Number(animatedPiutang.toFixed(0))) }}
                       </div>
@@ -6031,7 +6077,7 @@ onUnmounted(() => {
 
       <!-- BARU: Shortcut ke Ringkasan Kerja -->
       <div class="swipe-hint" @click="router.push({ name: 'WorkSummary' })">
-        <v-icon size="18">mdi-chevron-right</v-icon>
+        <v-icon :icon="IconChevronRight" size="18" />
         <span class="text-caption">Ringkasan Kerja</span>
       </div>
 
@@ -6040,7 +6086,7 @@ onUnmounted(() => {
         <v-btn
           v-bind="props"
           color="red-darken-2"
-          icon="mdi-account-cancel-outline"
+          :icon="IconUserOff"
           size="large"
           position="fixed"
           location="bottom right"
@@ -6049,9 +6095,7 @@ onUnmounted(() => {
           :elevation="isHovering ? 12 : 4"
           @click="openLostOrder"
         >
-          <v-icon :class="{ 'swing-animation': isHovering }" size="28"
-            >mdi-account-cancel-outline</v-icon
-          >
+          <v-icon :class="{ 'swing-animation': isHovering }" :icon="IconUserOff" size="28" />
           <v-tooltip activator="parent" location="left">Catat Lost Order</v-tooltip>
         </v-btn>
       </v-hover>
@@ -6062,7 +6106,7 @@ onUnmounted(() => {
           v-if="userPlaceId"
           v-bind="props"
           color="orange-darken-3"
-          icon="mdi-google-maps"
+          :icon="IconBrandGoogleMaps"
           size="large"
           position="fixed"
           location="bottom right"
@@ -6071,7 +6115,11 @@ onUnmounted(() => {
           :elevation="isHovering ? 12 : 4"
           @click="showReviewDialog = true"
         >
-          <v-icon :class="{ 'swing-animation': isHovering }" size="32">mdi-google-maps</v-icon>
+          <v-icon
+            :class="{ 'swing-animation': isHovering }"
+            :icon="IconBrandGoogleMaps"
+            size="32"
+          />
           <v-tooltip activator="parent" location="left">Lihat Review Google Maps Toko</v-tooltip>
         </v-btn>
       </v-hover>
@@ -6080,7 +6128,7 @@ onUnmounted(() => {
         <v-btn
           v-bind="props"
           color="deep-purple-darken-1"
-          icon="mdi-robot-outline"
+          :icon="IconRobot"
           size="large"
           position="fixed"
           location="bottom right"
@@ -6090,9 +6138,7 @@ onUnmounted(() => {
           @click="showAiDialog = true"
         >
           <div class="ai-icon-wrapper" :class="{ 'ai-pulse-active': !isHovering }">
-            <v-icon :class="{ 'ai-bounce-animation': isHovering }" size="32"
-              >mdi-robot-outline</v-icon
-            >
+            <v-icon :class="{ 'ai-bounce-animation': isHovering }" :icon="IconRobot" size="32" />
           </div>
           <v-tooltip activator="parent" location="left">Tanya Kaosan AI</v-tooltip>
         </v-btn>
@@ -6106,12 +6152,12 @@ onUnmounted(() => {
   <v-dialog v-model="showReviewDialog" max-width="900" transition="dialog-bottom-transition">
     <v-card class="rounded-xl overflow-hidden">
       <v-toolbar color="orange-darken-3" density="compact">
-        <v-icon start class="ml-4">mdi-google-maps</v-icon>
+        <v-icon :icon="IconBrandGoogleMaps" start class="ml-4" />
         <v-toolbar-title class="text-subtitle-1 font-weight-bold"
           >Lokasi & Review — {{ authStore.userCabangNama }}</v-toolbar-title
         >
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" @click="showReviewDialog = false" />
+        <v-btn :icon="IconX" variant="text" @click="showReviewDialog = false" />
       </v-toolbar>
       <v-card-text class="pa-0 bg-grey-lighten-4">
         <div style="height: 400px; width: 100%; position: relative">
@@ -6126,7 +6172,7 @@ onUnmounted(() => {
           />
           <div v-else class="d-flex align-center justify-center fill-height bg-grey-lighten-3">
             <div class="text-center">
-              <v-icon size="48" color="grey">mdi-map-marker-off</v-icon>
+              <v-icon :icon="IconMapPinOff" size="48" color="grey" />
               <div class="text-caption mt-2">Koordinat lokasi belum diset di database</div>
             </div>
           </div>
@@ -6140,7 +6186,7 @@ onUnmounted(() => {
           <div class="d-flex flex-column flex-sm-row justify-center ga-3">
             <v-btn
               color="orange-darken-3"
-              prepend-icon="mdi-star-face"
+              :prepend-icon="IconStar"
               class="font-weight-bold px-6"
               rounded="lg"
               :href="googleReviewUrl"
@@ -6150,7 +6196,7 @@ onUnmounted(() => {
             <v-btn
               color="blue-darken-2"
               variant="outlined"
-              prepend-icon="mdi-pencil-plus"
+              :prepend-icon="IconPencilPlus"
               class="font-weight-bold px-6"
               rounded="lg"
               :href="googleReviewUrl"
@@ -6170,13 +6216,12 @@ onUnmounted(() => {
     <v-card class="rounded-lg d-flex flex-column bg-white">
       <!-- Toolbar Lebih Bersih -->
       <v-toolbar class="pareto-dialog-header" elevation="0" density="compact">
-        <v-icon color="primary" class="ml-4 mr-2">mdi-chart-bar-stacked</v-icon>
         <v-toolbar-title class="font-weight-bold text-subtitle-1"
           >Analisa Stok Pareto</v-toolbar-title
         >
         <v-spacer />
         <v-btn
-          icon="mdi-close"
+          :icon="IconX"
           variant="text"
           color="grey-darken-1"
           @click="showParetoDetail = false"
@@ -6208,7 +6253,7 @@ onUnmounted(() => {
 
           <v-text-field
             v-model="searchPareto"
-            prepend-inner-icon="mdi-magnify"
+            :prepend-inner-icon="IconSearch"
             placeholder="Cari..."
             density="compact"
             variant="outlined"
@@ -6304,7 +6349,6 @@ onUnmounted(() => {
               <td :colspan="columns?.length || 10" class="bg-grey-lighten-5 pa-0 border-b">
                 <div class="px-6 py-4">
                   <div class="d-flex align-center mb-4">
-                    <v-icon size="small" class="mr-2" color="primary">mdi-store-marker</v-icon>
                     <span class="text-subtitle-2 font-weight-bold text-grey-darken-3">
                       Sebaran Stok Cabang:
                       <span class="text-primary">{{ item.nama }} ({{ item.ukuran }})</span>
@@ -6398,7 +6442,7 @@ onUnmounted(() => {
                       <div
                         class="text-center text-caption text-grey py-4 border dashed rounded bg-white"
                       >
-                        <v-icon class="mb-1" color="grey-lighten-1">mdi-database-off</v-icon>
+                        <v-icon :icon="IconDatabaseOff" class="mb-1" color="grey-lighten-1" />
                         <div>Belum ada data distribusi stok untuk item ini.</div>
                       </div>
                     </v-col>
@@ -6436,7 +6480,7 @@ onUnmounted(() => {
   <v-dialog v-model="isAddScheduleDialog" max-width="500">
     <v-card class="rounded-xl pa-2">
       <v-card-title class="d-flex align-center">
-        <v-icon start color="indigo">mdi-calendar-plus</v-icon> Tambah Jadwal Kirim
+        <v-icon :icon="IconCalendarPlus" start color="indigo" /> Tambah Jadwal Kirim
       </v-card-title>
       <v-card-text>
         <v-row dense>
@@ -6488,7 +6532,7 @@ onUnmounted(() => {
   <v-dialog v-model="isEditBordirDialog" max-width="500">
     <v-card class="rounded-xl pa-2">
       <v-card-title class="d-flex align-center">
-        <v-icon start color="deep-purple">mdi-pencil-box-outline</v-icon> Update Antrian Bordir
+        <v-icon :icon="IconPencil" start color="deep-purple" /> Update Antrian Bordir
       </v-card-title>
       <v-card-text>
         <v-row dense>
@@ -6555,12 +6599,12 @@ onUnmounted(() => {
   <v-dialog v-model="showTrackingAnalytics" max-width="1200" transition="dialog-bottom-transition">
     <v-card class="rounded-xl overflow-hidden">
       <v-toolbar color="primary" density="compact">
-        <v-icon start class="ml-4">mdi-google-analytics</v-icon>
+        <v-icon :icon="IconChartDots" start class="ml-4" />
         <v-toolbar-title class="text-subtitle-1 font-weight-bold">
           Analytics Pengunjung Web Tracking
         </v-toolbar-title>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" @click="showTrackingAnalytics = false" />
+        <v-btn :icon="IconX" variant="text" @click="showTrackingAnalytics = false" />
       </v-toolbar>
 
       <v-card-text class="pa-4 bg-grey-lighten-4">
@@ -6573,7 +6617,7 @@ onUnmounted(() => {
     <v-card class="rounded-xl overflow-hidden d-flex flex-column" style="max-height: 90vh">
       <div style="background: #3949ab; padding: 20px 20px 16px; position: relative; flex-shrink: 0">
         <v-btn
-          icon="mdi-close"
+          :icon="IconX"
           size="small"
           variant="text"
           style="position: absolute; top: 8px; right: 8px; color: rgba(255, 255, 255, 0.7)"
@@ -6591,7 +6635,7 @@ onUnmounted(() => {
               justify-content: center;
             "
           >
-            <v-icon size="28" color="white">mdi-calendar-clock</v-icon>
+            <v-icon :icon="IconCalendarTime" size="28" color="white" />
           </div>
           <div>
             <div class="text-white font-weight-bold text-subtitle-1">Agenda Hari Ini</div>
@@ -6634,7 +6678,7 @@ onUnmounted(() => {
                 flex-shrink: 0;
               "
             >
-              <v-icon size="18" color="#3949AB">mdi-cash-register</v-icon>
+              <v-icon :icon="IconCashRegister" size="18" color="#3949AB" />
             </div>
             <div style="flex: 1; min-width: 0">
               <div class="font-weight-bold text-caption text-grey-darken-3 text-truncate">
@@ -6677,9 +6721,11 @@ onUnmounted(() => {
         }; color: white; flex-shrink: 0`"
       >
         <div class="d-flex align-center gap-2">
-          <v-icon size="16" color="white">
-            {{ deadStockDetailTipe === "bergerak" ? "mdi-trending-up" : "mdi-archive-off-outline" }}
-          </v-icon>
+          <v-icon
+            :icon="deadStockDetailTipe === 'bergerak' ? IconTrendingUp : IconArchiveOff"
+            size="16"
+            color="white"
+          />
           <span class="text-caption font-weight-bold">
             Dead Stock
             {{ deadStockDetailTipe === "bergerak" ? "Masih Bergerak" : "Stagnan Total" }} —
@@ -6687,7 +6733,7 @@ onUnmounted(() => {
           </span>
         </div>
         <v-btn
-          icon="mdi-close"
+          :icon="IconX"
           variant="text"
           size="small"
           color="white"
@@ -6702,7 +6748,7 @@ onUnmounted(() => {
           density="compact"
           variant="outlined"
           placeholder="Cari kode / nama..."
-          prepend-inner-icon="mdi-magnify"
+          :prepend-inner-icon="IconSearch"
           hide-details
           bg-color="white"
           style="max-width: 320px"
@@ -6789,14 +6835,14 @@ onUnmounted(() => {
         </span>
         <div class="d-flex align-center gap-1">
           <v-btn
-            icon="mdi-page-first"
+            :icon="IconChevronsLeft"
             size="x-small"
             variant="text"
             :disabled="deadStockDetailPage === 1"
             @click="deadStockDetailPage = 1"
           />
           <v-btn
-            icon="mdi-chevron-left"
+            :icon="IconChevronLeft"
             size="x-small"
             variant="text"
             :disabled="deadStockDetailPage === 1"
@@ -6804,14 +6850,14 @@ onUnmounted(() => {
           />
           <span class="text-caption px-2">Hal. {{ deadStockDetailPage }}</span>
           <v-btn
-            icon="mdi-chevron-right"
+            :icon="IconChevronRight"
             size="x-small"
             variant="text"
             :disabled="deadStockDetailPage >= deadStockDetailTotalPages"
             @click="deadStockDetailPage++"
           />
           <v-btn
-            icon="mdi-page-last"
+            :icon="IconChevronsRight"
             size="x-small"
             variant="text"
             :disabled="deadStockDetailPage >= deadStockDetailTotalPages"
@@ -6837,10 +6883,10 @@ onUnmounted(() => {
   <v-dialog v-model="showLostOrder" max-width="500" transition="dialog-bottom-transition">
     <v-card class="rounded-xl overflow-hidden">
       <v-toolbar color="red-darken-2" density="compact">
-        <v-icon start class="ml-4">mdi-account-cancel-outline</v-icon>
+        <v-icon :icon="IconUserOff" start class="ml-4" />
         <v-toolbar-title class="text-subtitle-1 font-weight-bold">Catat Lost Order</v-toolbar-title>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" @click="showLostOrder = false" />
+        <v-btn :icon="IconX" variant="text" @click="showLostOrder = false" />
       </v-toolbar>
 
       <v-card-text class="pa-4 bg-grey-lighten-4" style="max-height: 70vh; overflow-y: auto">
@@ -6882,12 +6928,11 @@ onUnmounted(() => {
             @click="lostOrderForm.alasan = item.id"
           >
             <v-icon
+              :icon="item.icon"
               start
               size="small"
               :color="lostOrderForm.alasan === item.id ? 'white' : item.color"
-            >
-              {{ item.icon }}
-            </v-icon>
+            />
             {{ item.id }}
           </v-chip>
         </div>
@@ -6896,8 +6941,7 @@ onUnmounted(() => {
           <v-card-title
             class="text-caption font-weight-bold text-orange-darken-3 pb-1 d-flex align-center"
           >
-            <v-icon size="small" class="mr-1">mdi-package-variant-closed</v-icon> DETAIL PRODUK YANG
-            DICARI
+            <v-icon :icon="IconPackage" size="small" class="mr-1" /> DETAIL PRODUK YANG DICARI
           </v-card-title>
           <v-card-text class="pb-3 pt-1">
             <v-text-field
@@ -7781,6 +7825,10 @@ iframe {
 .dash-sheet .stat-card.stat-card--lead .v-chip {
   color: var(--k-cream) !important;
   background: rgba(243, 232, 210, 0.12) !important;
+}
+
+.dash-sheet .stat-card.stat-card--lead .v-card-text {
+  background: transparent !important;
 }
 
 /* Tab */

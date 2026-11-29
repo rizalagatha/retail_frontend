@@ -74,7 +74,7 @@ import IconFilePencil from "~icons/tabler/file-pencil";
 import IconFileSpreadsheet from "~icons/tabler/file-spreadsheet";
 import IconFileTime from "~icons/tabler/file-time";
 import IconGauge from "~icons/tabler/gauge";
-import IconHandshake from "~icons/tabler/handshake";
+import IconFileInvoice from "~icons/tabler/file-invoice";
 import IconHelp from "~icons/tabler/help";
 import IconHelpCircle from "~icons/tabler/help-circle";
 import IconLayoutGrid from "~icons/tabler/layout-grid";
@@ -2388,7 +2388,7 @@ const iconMap: Record<string, FunctionalComponent> = {
   "mdi-receipt-text-clock-outline": IconReceipt2,
   "mdi-receipt-text": IconReceipt2,
   "mdi-receipt": IconReceipt,
-  "mdi-handshake-outline": IconHandshake,
+  "mdi-handshake-outline": IconFileInvoice,
   "mdi-file-clock-outline": IconFileTime,
   "mdi-format-list-checks": IconListCheck,
   "mdi-package-variant-closed-plus": IconPackageImport,

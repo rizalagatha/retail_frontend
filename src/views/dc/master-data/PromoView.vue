@@ -4,7 +4,7 @@ import { useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
-import { format, parseISO, isBefore } from "date-fns";
+import { format, parseISO, isBefore, isAfter, startOfDay, endOfDay } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import * as XLSX from "xlsx";
 import type { AxiosError } from "axios";
@@ -294,11 +294,22 @@ const exportData = () => {
   XLSX.writeFile(workbook, "Export_Promo.xlsx");
 };
 
+const getPromoStatus = (item: Promo): "belum" | "aktif" | "expired" => {
+  const now = new Date();
+  if (isBefore(endOfDay(parseISO(item.tanggal2)), now)) return "expired";
+  if (isAfter(startOfDay(parseISO(item.tanggal1)), now)) return "belum";
+  return "aktif";
+};
+
 const getRowTextColor = (item: Promo) => {
-  if (isBefore(parseISO(item.tanggal2), new Date())) {
-    return "text-red font-weight-medium"; // Expired
+  switch (getPromoStatus(item)) {
+    case "expired":
+      return "text-red font-weight-medium";
+    case "belum":
+      return "text-orange-darken-2 font-weight-medium";
+    default:
+      return "";
   }
-  return "";
 };
 
 onMounted(fetchData);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, watch, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "./stores/authStore";
 import { useUiStore } from "@/stores/uiStore"; // Import UI Store
@@ -24,10 +24,19 @@ onUnmounted(() => {
   authStore.clearConnectivityCheck();
 });
 
-const layoutComponent = computed(() => {
-  const layoutName = route.meta.layout || "DefaultLayout";
-  return defineAsyncComponent(() => import(`@/layouts/${layoutName}.vue`));
-});
+const layoutCache = new Map<string, Component>();
+
+const getLayout = (name: string): Component => {
+  const cached = layoutCache.get(name);
+  if (cached) return cached;
+  const created = defineAsyncComponent(() => import(`@/layouts/${name}.vue`));
+  layoutCache.set(name, created);
+  return created;
+};
+
+const layoutComponent = computed<Component>(() =>
+  getLayout((route.meta.layout as string | undefined) || "DefaultLayout")
+);
 
 const updateTitle = () => {
   const title = route.meta?.title || route.name || "Retail";

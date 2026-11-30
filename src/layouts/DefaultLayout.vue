@@ -9,6 +9,8 @@ import axios from "axios";
 import { useTheme } from "vuetify";
 import { useRoute, useRouter } from "vue-router";
 import SidePanelNav from "@/components/SidePanelNav.vue";
+import TabBar from "@/components/layout/TabBar.vue";
+import TabView from "@/components/layout/TabView.vue";
 
 // Import composables atau store untuk state dialog
 import { usePasswordDialog } from "@/composables/usePasswordDialog";
@@ -276,6 +278,13 @@ const { showManualDialog, closeManualDialog } = useManualProgramDialog(); // Con
 const latency = ref<number | null>(null);
 const isCheckingPing = ref(false);
 let pingInterval: number;
+let prayerInterval: number;
+let refreshInterval: number;
+
+const handleWindowClick = (e: MouseEvent): void => {
+  capsLockOn.value = e.getModifierState("CapsLock");
+  numLockOn.value = e.getModifierState("NumLock");
+};
 
 // Warna indikator berdasarkan kecepatan
 const latencyColor = computed(() => {
@@ -332,9 +341,17 @@ const handleUpdateClick = () => {
   isUpdateConfirmDialogVisible.value = true;
 };
 
+let skipUnloadGuard = false;
+
 const performReload = () => {
-  // Paksa reload dari server (bypass cache)
+  skipUnloadGuard = true; // user sudah konfirmasi lewat dialog update
   window.location.reload();
+};
+
+const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+  if (skipUnloadGuard || !uiStore.hasAnyUnsavedChanges) return;
+  event.preventDefault();
+  event.returnValue = "";
 };
 
 // --- LOGIC JADWAL SHOLAT ---
@@ -437,6 +454,8 @@ const determineNextPrayer = () => {
     nextPrayerTime.value = prayers[0].time;
   }
 };
+
+const REPORT_WA_URL = "https://wa.me/6282242748378?text=Halo%20IT,%20saya%20nemu%20error%20di...";
 
 // Daftar Shortcut untuk ditampilkan di tooltip
 const appShortcuts = [
@@ -760,27 +779,21 @@ onMounted(() => {
 
   // Fetch jadwal sholat sekali saat mounted
   fetchPrayerTimes();
+
   // Update penunjuk waktu sholat setiap menit
-  setInterval(determineNextPrayer, 60000);
+  prayerInterval = window.setInterval(determineNextPrayer, 60000);
 
   fetchNotifications();
   // Cek notifikasi setiap 60 detik (agar tidak membebani server)
-  setInterval(() => {
+  refreshInterval = window.setInterval(() => {
     fetchNotifications();
     fetchAgendaGlobal();
   }, 60000);
 
-  // Listener untuk Caps/Num Lock
   window.addEventListener("keydown", updateLockStatus as EventListener);
   window.addEventListener("keyup", updateLockStatus as EventListener);
-
-  // Listener klik untuk memastikan status terupdate walau dari klik mouse biasa
-  window.addEventListener("click", (e) => {
-    if (e instanceof MouseEvent && typeof e.getModifierState === "function") {
-      capsLockOn.value = e.getModifierState("CapsLock");
-      numLockOn.value = e.getModifierState("NumLock");
-    }
-  });
+  window.addEventListener("click", handleWindowClick);
+  window.addEventListener("beforeunload", handleBeforeUnload);
 
   if (authStore.isAuthenticated) {
     cashierSessionStore.fetchCurrentSession();
@@ -790,8 +803,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearInterval(pingInterval);
-  window.removeEventListener("keydown", updateLockStatus);
-  window.removeEventListener("keyup", updateLockStatus);
+  clearInterval(prayerInterval);
+  clearInterval(refreshInterval);
+  window.removeEventListener("keydown", updateLockStatus as EventListener);
+  window.removeEventListener("keyup", updateLockStatus as EventListener);
+  window.removeEventListener("click", handleWindowClick);
+  window.removeEventListener("beforeunload", handleBeforeUnload);
 });
 </script>
 
@@ -799,14 +816,9 @@ onUnmounted(() => {
   <div>
     <Navbar v-if="authStore.isAuthenticated && !useSideNav" />
     <SidePanelNav v-if="authStore.isAuthenticated && useSideNav" />
+    <TabBar v-if="authStore.isAuthenticated" :location="useSideNav ? 'right' : 'left'" />
     <v-main>
-      <router-view v-slot="{ Component, route }">
-        <transition name="slide-fade" mode="out-in">
-          <keep-alive :include="['HomeView']">
-            <component :is="Component" :key="route.path" />
-          </keep-alive>
-        </transition>
-      </router-view>
+      <TabView />
     </v-main>
 
     <v-footer
@@ -871,7 +883,7 @@ onUnmounted(() => {
 
         <v-slide-x-transition>
           <div
-            v-if="uiStore.hasUnsavedChanges"
+            v-if="uiStore.hasAnyUnsavedChanges"
             class="d-flex align-center ml-2 ml-md-4 text-warning"
             title="Ada perubahan yang belum disimpan"
           >
@@ -1309,7 +1321,7 @@ onUnmounted(() => {
               size="small"
               density="compact"
               color="green"
-              href="https://wa.me/6282242748378?text=Halo%20IT,%20saya%20nemu%20error%20di..."
+              :href="REPORT_WA_URL"
               target="_blank"
               class="d-none d-md-flex"
             >
@@ -1361,17 +1373,17 @@ onUnmounted(() => {
       <v-card class="rounded-lg">
         <v-card-title
           class="text-h6 font-weight-bold d-flex align-center py-3 text-white"
-          :class="uiStore.hasUnsavedChanges ? 'bg-red-darken-1' : 'bg-primary'"
+          :class="uiStore.hasAnyUnsavedChanges ? 'bg-red-darken-1' : 'bg-primary'"
         >
           <v-icon start class="mr-2">
-            {{ uiStore.hasUnsavedChanges ? "mdi-alert-octagon-outline" : "mdi-rocket-launch" }}
+            {{ uiStore.hasAnyUnsavedChanges ? "mdi-alert-octagon-outline" : "mdi-rocket-launch" }}
           </v-icon>
-          {{ uiStore.hasUnsavedChanges ? "Peringatan & Update" : "Versi Baru Tersedia!" }}
+          {{ uiStore.hasAnyUnsavedChanges ? "Peringatan & Update" : "Versi Baru Tersedia!" }}
         </v-card-title>
 
         <v-card-text class="pt-4 text-body-1">
           <v-alert
-            v-if="uiStore.hasUnsavedChanges"
+            v-if="uiStore.hasAnyUnsavedChanges"
             type="error"
             variant="tonal"
             icon="mdi-alert"
@@ -1421,17 +1433,17 @@ onUnmounted(() => {
           <v-spacer></v-spacer>
 
           <v-btn color="grey-darken-3" variant="text" @click="isUpdateConfirmDialogVisible = false">
-            {{ uiStore.hasUnsavedChanges ? "Batal (Simpan Dulu)" : "Nanti Saja" }}
+            {{ uiStore.hasAnyUnsavedChanges ? "Batal (Simpan Dulu)" : "Nanti Saja" }}
           </v-btn>
 
           <v-btn
-            :color="uiStore.hasUnsavedChanges ? 'red' : 'primary'"
+            :color="uiStore.hasAnyUnsavedChanges ? 'red' : 'primary'"
             variant="flat"
             @click="performReload"
-            :prepend-icon="uiStore.hasUnsavedChanges ? 'mdi-delete-restore' : 'mdi-update'"
+            :prepend-icon="uiStore.hasAnyUnsavedChanges ? 'mdi-delete-restore' : 'mdi-update'"
             class="px-4"
           >
-            {{ uiStore.hasUnsavedChanges ? "Hapus Data & Update" : "Update Sekarang" }}
+            {{ uiStore.hasAnyUnsavedChanges ? "Hapus Data & Update" : "Update Sekarang" }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -2211,19 +2223,5 @@ onUnmounted(() => {
   100% {
     transform: rotate(0);
   }
-}
-
-.slide-fade-enter-active,
-.slide-fade-leave-active {
-  transition: transform 0.28s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.24s ease;
-  will-change: transform, opacity;
-}
-.slide-fade-enter-from {
-  transform: translateX(16px);
-  opacity: 0;
-}
-.slide-fade-leave-to {
-  transform: translateX(-16px);
-  opacity: 0;
 }
 </style>

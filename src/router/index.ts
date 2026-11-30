@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
+import { useTabsStore } from "@/stores/tabsStore";
+import { useUiStore } from "@/stores/uiStore";
 
 // --- CORE & AUTH ---
 const LoginView = () => import("../views/user/LoginView.vue");
@@ -1097,13 +1099,13 @@ const routes = [
     path: "/peminjaman-barang/return/:nomor",
     name: "Pengembalian Barang",
     component: PeminjamanBarangReturnView,
-    meta: { requiresAuth: true, menuId: "56" },
+    meta: { title: "Return Peminjaman Barang", requiresAuth: true, menuId: "56" },
   },
   {
     path: "/transaksi/internal/petty-cash",
     name: "Petty Cash Store",
     component: PettyCashView,
-    meta: { requiresAuth: true, menuId: "58" },
+    meta: { title: "Petty Cash Store", requiresAuth: true, menuId: "58" },
   },
   {
     path: "/transaksi/internal/petty-cash/create",
@@ -3113,6 +3115,11 @@ router.beforeEach((to, from, next) => {
       return next({ name: "Unauthorized" }); // redirect ke home, bukan unauthorized
     }
   }
+  const tabsStore = useTabsStore();
+  if (!tabsStore.canOpen(to)) {
+    tabsStore.limitHits += 1;
+    return next(false);
+  }
   next();
 });
 
@@ -3155,6 +3162,16 @@ router.afterEach((to) => {
         // Error logging diabaikan saja (silent fail) agar tidak mengganggu user
       });
   }
+});
+
+router.afterEach((to, from, failure) => {
+  const tabsStore = useTabsStore();
+  if (failure) {
+    tabsStore.dropViewNavigation();
+    return;
+  }
+  tabsStore.syncFromRoute(router.currentRoute.value);
+  tabsStore.closeFormAfterLeave(from, to, (id) => useUiStore().isTabDirty(id));
 });
 
 // [TAMBAHKAN DI SINI] --- AUTO RELOAD ON CHUNK ERROR ---

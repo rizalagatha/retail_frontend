@@ -1,28 +1,29 @@
-import { onBeforeRouteLeave } from 'vue-router';
-import { useUiStore } from '@/stores/uiStore';
+import { useRoute, onBeforeRouteLeave } from "vue-router";
+import { useUiStore } from "@/stores/uiStore";
+import { isTabbableRoute, tabIdOf } from "@/stores/tabsStore";
 
 export function useUnsavedChanges() {
   const uiStore = useUiStore();
+  const route = useRoute(); // di dalam tab = route milik tab itu sendiri
+  const tabId = isTabbableRoute(route) ? tabIdOf(route) : undefined;
 
-  // Navigation Guard Otomatis
   onBeforeRouteLeave((to, from, next) => {
+    // Halaman asal adalah tab: form tetap hidup di tab-nya, tidak perlu prompt.
+    // Konfirmasi saat tab ditutup ditangani TabBar.
+    if (isTabbableRoute(from)) {
+      next();
+      return;
+    }
     if (uiStore.hasUnsavedChanges) {
-      // 1. Tahan navigasi
       next(false);
-      // 2. Buka dialog global lewat store
       uiStore.openLeaveDialog(to);
     } else {
-      // Aman, lanjut
       next();
     }
   });
 
-  // Helper untuk reset manual (dipanggil saat save sukses)
-  const markAsSaved = () => {
-    uiStore.setUnsavedChanges(false);
-  };
+  const markAsDirty = (): void => uiStore.setUnsavedChanges(true, tabId);
+  const markAsSaved = (): void => uiStore.setUnsavedChanges(false, tabId);
 
-  return {
-    markAsSaved
-  };
+  return { markAsDirty, markAsSaved };
 }

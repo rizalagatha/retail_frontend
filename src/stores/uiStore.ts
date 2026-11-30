@@ -1,21 +1,41 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type { RouteLocationNormalized } from "vue-router";
+import { useTabsStore } from "@/stores/tabsStore";
+
+const NO_TAB = "__no-tab__";
 
 export const useUiStore = defineStore("ui", () => {
-  // --- STATE 1: UNSAVED CHANGES & NAVIGATION ---
-  const hasUnsavedChanges = ref(false);
+  // --- STATE 1: UNSAVED CHANGES (per tab) & NAVIGATION ---
+  const dirtyTabIds = ref<string[]>([]);
   const isLeaveDialogVisible = ref(false);
   const pendingRoute = ref<RouteLocationNormalized | null>(null);
 
-  // --- STATE 2: DARK MODE (BARU) ---
-  // Cek localStorage saat inisialisasi. Jika tidak ada, default false (Light Mode)
-  const isDark = ref(localStorage.getItem('user_theme') === 'dark');
+  const currentKey = (): string => useTabsStore().activeId ?? NO_TAB;
 
-  // --- ACTIONS: NAVIGATION ---
-  const setUnsavedChanges = (value: boolean) => {
-    hasUnsavedChanges.value = value;
+  // Tab yang sedang tampil (dipakai indikator footer & guard leave)
+  const hasUnsavedChanges = computed(() => dirtyTabIds.value.includes(currentKey()));
+  // Tab mana pun (dipakai peringatan update/reload & tutup browser)
+  const hasAnyUnsavedChanges = computed(() => dirtyTabIds.value.length > 0);
+
+  const isTabDirty = (id: string): boolean => dirtyTabIds.value.includes(id);
+
+  // tabId kosong = tab yang sedang aktif saat dipanggil
+  const setUnsavedChanges = (value: boolean, tabId?: string): void => {
+    const id = tabId ?? currentKey();
+    const rest = dirtyTabIds.value.filter((x) => x !== id);
+    dirtyTabIds.value = value ? [...rest, id] : rest;
   };
+
+  // Tab yang ditutup / logout: buang status kotornya
+  watch(
+    () => useTabsStore().tabs,
+    (tabs) => {
+      dirtyTabIds.value = dirtyTabIds.value.filter(
+        (id) => id === NO_TAB || tabs.some((t) => t.id === id)
+      );
+    }
+  );
 
   const openLeaveDialog = (to: RouteLocationNormalized) => {
     pendingRoute.value = to;
@@ -27,23 +47,23 @@ export const useUiStore = defineStore("ui", () => {
     pendingRoute.value = null;
   };
 
-  // --- ACTIONS: DARK MODE (BARU) ---
+  // --- STATE 2: DARK MODE ---
+  const isDark = ref(localStorage.getItem("user_theme") === "dark");
+
   const toggleTheme = () => {
     isDark.value = !isDark.value;
-    // Simpan preferensi user ke browser agar tidak reset saat refresh
-    localStorage.setItem('user_theme', isDark.value ? 'dark' : 'light');
+    localStorage.setItem("user_theme", isDark.value ? "dark" : "light");
   };
 
   return {
-    // Navigation Exports
     hasUnsavedChanges,
+    hasAnyUnsavedChanges,
+    isTabDirty,
     isLeaveDialogVisible,
     pendingRoute,
     setUnsavedChanges,
     openLeaveDialog,
     closeLeaveDialog,
-
-    // Dark Mode Exports (Wajib di-return agar bisa dipakai di App.vue & Footer)
     isDark,
     toggleTheme,
   };

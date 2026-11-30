@@ -1,11 +1,19 @@
-import { ref, reactive, nextTick } from "vue";
+import { ref, reactive, computed, nextTick } from "vue";
 import { useToast } from "vue-toastification";
 import api from "@/services/api";
 import {
   PROMO_GRAND_OPENING_K12,
+  PROMO_ANNIVERSARY_B3G1,
+  type FreeGiftCampaign,
+  resolveFreeGiftCampaign,
   isEligibleFreeGiftItem,
   calcFreeGiftEligibleSubtotal,
   isFreeGiftSizeAllowed,
+  calcB3g1PaidQty,
+  getB3g1SmallestSize,
+  isB3g1GiftSizeAllowed,
+  getB3g1Violation,
+  getB3g1DiscountViolation,
 } from "@/constants/promoConfig";
 
 interface FreeGiftItemLike {
@@ -16,7 +24,6 @@ interface FreeGiftItemLike {
   harga?: number;
   total?: number;
   isFreeGift?: boolean;
-  [key: string]: unknown;
 }
 
 interface FreeGiftProduct {
@@ -54,31 +61,55 @@ export function useFreeGift<T extends FreeGiftItemLike>(
     sisaKuota: 0,
     reason: null as string | null,
   });
+  const freeGiftCampaign = ref<FreeGiftCampaign | null>(null);
   const isFreeGiftScanDialogOpen = ref(false);
   const freeGiftScanBarcode = ref("");
   const isFreeGiftScanning = ref(false);
   const freeGiftScanInputRef = ref<HTMLInputElement | null>(null);
 
+  // Ukuran wajib hadiah (hanya B3G1) — ditampilkan di dialog scan
+  const freeGiftRequiredSize = computed(() =>
+    freeGiftCampaign.value === "B3G1" ? getB3g1SmallestSize(items.value as never) : null
+  );
+
+  const resolveCampaign = () =>
+    resolveFreeGiftCampaign(options.getCabang(), options.getActivePromoNomors());
+
   const checkFreeGiftQuota = async () => {
-    const cabang = options.getCabang();
-    const activeNomors = options.getActivePromoNomors();
-    const isCampaignActive =
-      cabang === PROMO_GRAND_OPENING_K12.cabang &&
-      activeNomors.includes(PROMO_GRAND_OPENING_K12.proNomor);
+    const campaign = resolveCampaign();
+    freeGiftCampaign.value = campaign;
 
-    const custKode = options.getCustomerKode();
-    const custNama = (options.getCustomerNama() || "").toUpperCase();
-    const isRetailCustomer = custNama.includes("RETAIL");
-
-    if (!isCampaignActive || !custKode || isRetailCustomer) {
+    if (!campaign) {
       freeGiftQuota.available = false;
       freeGiftQuota.sisaKuota = 0;
-      freeGiftQuota.reason = isRetailCustomer ? "CUSTOMER_RETAIL" : null;
+      freeGiftQuota.reason = null;
       return;
     }
 
     if (items.value.some((i) => i.isFreeGift)) {
       freeGiftQuota.available = false;
+      return;
+    }
+
+    // --- Anniversary B3G1: tanpa kuota & tanpa batas per customer, cukup min 3 pcs ---
+    if (campaign === "B3G1") {
+      const paidQty = calcB3g1PaidQty(items.value as never);
+      const memenuhi = paidQty >= PROMO_ANNIVERSARY_B3G1.minPaidQty;
+      freeGiftQuota.available = memenuhi;
+      freeGiftQuota.sisaKuota = memenuhi ? 1 : 0;
+      freeGiftQuota.reason = memenuhi ? null : "BELUM_MEMENUHI_MINIMAL_BELANJA";
+      return;
+    }
+
+    // --- Grand Opening K12 (logika lama) ---
+    const custKode = options.getCustomerKode();
+    const custNama = (options.getCustomerNama() || "").toUpperCase();
+    const isRetailCustomer = custNama.includes("RETAIL");
+
+    if (!custKode || isRetailCustomer) {
+      freeGiftQuota.available = false;
+      freeGiftQuota.sisaKuota = 0;
+      freeGiftQuota.reason = isRetailCustomer ? "CUSTOMER_RETAIL" : null;
       return;
     }
 
@@ -118,6 +149,13 @@ export function useFreeGift<T extends FreeGiftItemLike>(
   const handleFreeGiftScan = async () => {
     const barcode = freeGiftScanBarcode.value;
     if (!barcode) return;
+
+    const campaign = resolveCampaign();
+    if (!campaign) {
+      toast.error("Promo hadiah gratis tidak aktif untuk cabang ini.");
+      return;
+    }
+
     isFreeGiftScanning.value = true;
     try {
       const response = await api.get(`/${options.endpointPrefix}/by-barcode/${barcode}`, {
@@ -125,28 +163,47 @@ export function useFreeGift<T extends FreeGiftItemLike>(
       });
       const product = response.data;
 
-      if (!isEligibleFreeGiftItem(product)) {
+      const reject = (message: string) => {
         options.audioError?.play().catch(() => {});
-        toast.error(
-          `${product.nama} bukan barang COMBED 24S. Scan barang lain untuk hadiah gratis.`
-        );
+        toast.error(message);
         nextTick(() => freeGiftScanInputRef.value?.select());
+      };
+
+      if (!isEligibleFreeGiftItem(product)) {
+        reject(`${product.nama} bukan barang COMBED 24S. Scan barang lain untuk hadiah gratis.`);
         return;
       }
 
-      if (!isFreeGiftSizeAllowed(product.ukuran, items.value as never)) {
-        options.audioError?.play().catch(() => {});
-        toast.error(
+      if (campaign === "B3G1") {
+        const discountMsg = getB3g1DiscountViolation(items.value as never);
+        if (discountMsg) {
+          reject(discountMsg);
+          return;
+        }
+        if (!isB3g1GiftSizeAllowed(product.ukuran, items.value as never)) {
+          reject(
+            `Ukuran hadiah harus ${getB3g1SmallestSize(
+              items.value as never
+            )} (ukuran terkecil yang dibeli), bukan ${product.ukuran}.`
+          );
+          return;
+        }
+        if (!(product.stok > 0)) {
+          reject(`Stok ${product.nama} (${product.ukuran}) kosong. Pilih warna lain.`);
+          return;
+        }
+      } else if (!isFreeGiftSizeAllowed(product.ukuran, items.value as never)) {
+        reject(
           `Ukuran hadiah (${product.ukuran}) tidak boleh lebih besar dari ukuran produk yang dibeli.`
         );
-        nextTick(() => freeGiftScanInputRef.value?.select());
         return;
       }
 
-      const newItem = options.buildItem(product);
-      options.addItemToList(newItem);
+      options.addItemToList(options.buildItem(product));
 
-      options.setProNomorFreeItem(PROMO_GRAND_OPENING_K12.proNomor);
+      options.setProNomorFreeItem(
+        campaign === "B3G1" ? PROMO_ANNIVERSARY_B3G1.proNomor : PROMO_GRAND_OPENING_K12.proNomor
+      );
       freeGiftQuota.available = false;
       isFreeGiftScanDialogOpen.value = false;
       options.audioSuccess?.play().catch(() => {});
@@ -164,8 +221,23 @@ export function useFreeGift<T extends FreeGiftItemLike>(
     }
   };
 
+  // Dipanggil sebelum simpan: hadiah B3G1 yang sudah di-scan tapi syaratnya berubah
+  // (qty dikurangi, ukuran terkecil berubah, diskon ditambah) harus diblok.
+  const getFreeGiftViolation = (): string | null => {
+    if (!items.value.some((i) => i.isFreeGift)) return null;
+    if (resolveCampaign() !== "B3G1") return null;
+    return getB3g1Violation(items.value as never);
+  };
+
+  const getFreeGiftReminderText = (): string =>
+    freeGiftCampaign.value === "B3G1"
+      ? "⚠️ Customer berhak 1 kaos COMBED 24S gratis (Buy 3 Get 1), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?"
+      : `⚠️ Customer ini berhak dapat COMBED 24S gratis (Sisa kuota: ${freeGiftQuota.sisaKuota}), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?`;
+
   return {
     freeGiftQuota,
+    freeGiftCampaign,
+    freeGiftRequiredSize,
     isFreeGiftScanDialogOpen,
     freeGiftScanBarcode,
     isFreeGiftScanning,
@@ -174,5 +246,7 @@ export function useFreeGift<T extends FreeGiftItemLike>(
     debouncedCheckFreeGiftQuota,
     openFreeGiftScanDialog,
     handleFreeGiftScan,
+    getFreeGiftViolation,
+    getFreeGiftReminderText,
   };
 }

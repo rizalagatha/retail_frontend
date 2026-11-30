@@ -16,12 +16,7 @@ import LogoKiddify from "@/assets/kiddify.png";
 import { formatRupiah } from "@/utils/formatRupiah";
 import { useAutoPromo } from "@/composables/useAutoPromo";
 import { hitungBagianDiskonInvoice } from "@/utils/diskonParsial";
-import {
-  PROMO_GRAND_OPENING_K12,
-  isEligibleFreeGiftItem,
-  calcFreeGiftEligibleSubtotal,
-  isFreeGiftSizeAllowed,
-} from "@/constants/promoConfig";
+import { useFreeGift } from "@/composables/useFreeGift";
 
 import PageLayout from "@/components/PageLayout.vue";
 import CustomerSearchModal from "@/components/lookup/CustomerSearchModal.vue";
@@ -574,16 +569,57 @@ const audioError = new Audio("/audio/beep_error.mp3");
 const barcodeInputRef = ref<HTMLInputElement | null>(null);
 const isScanning = ref(false); // State untuk loading scan
 
-// [BARU] State Hadiah Gratis Grand Opening K12
-const freeGiftQuota = reactive({
-  available: false,
-  sisaKuota: 0,
-  reason: null as string | null,
+// Hadiah gratis (Grand Opening K12 & Anniversary Buy 3 Get 1)
+const {
+  freeGiftQuota,
+  freeGiftCampaign,
+  freeGiftRequiredSize,
+  isFreeGiftScanDialogOpen,
+  freeGiftScanBarcode,
+  isFreeGiftScanning,
+  freeGiftScanInputRef,
+  checkFreeGiftQuota,
+  debouncedCheckFreeGiftQuota,
+  openFreeGiftScanDialog,
+  handleFreeGiftScan,
+  getFreeGiftViolation,
+  getFreeGiftReminderText,
+} = useFreeGift(items, {
+  endpointPrefix: "invoice-form",
+  getCabang: () => header.gudang.kode,
+  getCustomerKode: () => header.customer?.kode || "",
+  getCustomerNama: () => header.customer?.nama || "",
+  getActivePromoNomors: () => autoPromo.activePromos.value.map((p) => p.pro_nomor),
+  setProNomorFreeItem: (nomor) => {
+    header.proNomorFreeItem = nomor;
+  },
+  audioSuccess,
+  audioError,
+  buildItem: (product) => ({
+    id: Date.now(),
+    kode: product.kode,
+    nama: `${product.nama} 🎁 HADIAH GRATIS`,
+    ukuran: product.ukuran,
+    stok: product.stok,
+    jumlah: 1,
+    harga: 0,
+    diskonPersen: 0,
+    diskonRp: 0,
+    total: 0,
+    barcode: product.barcode,
+    qtyso: 0,
+    kategori: "REGULER",
+    terhitungPromo: false,
+    _isHargaEditable: false,
+    isFreeGift: true,
+  }),
+  addItemToList: (item) => {
+    items.value.push(item);
+    addNewRow();
+    jumpToLastPage();
+    calculateTotals();
+  },
 });
-const isFreeGiftScanDialogOpen = ref(false);
-const freeGiftScanBarcode = ref("");
-const isFreeGiftScanning = ref(false);
-const freeGiftScanInputRef = ref<HTMLInputElement | null>(null);
 
 // --- Konfigurasi Tabel ---
 const tableHeaders = [
@@ -2196,167 +2232,22 @@ const useMemberDiscount = () => {
   toast.info("Promo dilepas, kembali ke diskon member.");
 };
 
-// [BARU] Cek kuota hadiah gratis Grand Opening K12
-const checkFreeGiftQuota = async () => {
-  const cabang = header.gudang.kode;
-  const activeNomors = autoPromo.activePromos.value.map((p) => p.pro_nomor);
-  const isCampaignActive =
-    cabang === PROMO_GRAND_OPENING_K12.cabang &&
-    activeNomors.includes(PROMO_GRAND_OPENING_K12.proNomor);
-
-  // [BARU] Kecualikan customer RETAIL
-  const custNama = header.customer?.nama?.toUpperCase() || "";
-  const isRetailCustomer = custNama.includes("RETAIL");
-
-  if (!isCampaignActive || !header.customer.kode || isRetailCustomer) {
-    freeGiftQuota.available = false;
-    freeGiftQuota.sisaKuota = 0;
-    freeGiftQuota.reason = isRetailCustomer ? "CUSTOMER_RETAIL" : null;
-    return;
-  }
-
-  if (items.value.some((i) => i.isFreeGift)) {
-    freeGiftQuota.available = false;
-    return;
-  }
-
-  // [BARU] Cek syarat minimal belanja Combed 24S sebelum tanya kuota ke backend
-  const eligibleSubtotal = calcFreeGiftEligibleSubtotal(items.value);
-  if (eligibleSubtotal < PROMO_GRAND_OPENING_K12.minBelanjaFreeItem) {
-    freeGiftQuota.available = false;
-    freeGiftQuota.sisaKuota = 0;
-    freeGiftQuota.reason = "BELUM_MEMENUHI_MINIMAL_BELANJA";
-    return;
-  }
-
-  try {
-    const { data } = await api.get("/invoice-form/lookup/free-item-quota", {
-      params: {
-        proNomor: PROMO_GRAND_OPENING_K12.proNomor,
-        cusKode: header.customer.kode,
-      },
-    });
-    freeGiftQuota.available = data.available;
-    freeGiftQuota.sisaKuota = data.sisaKuota;
-    freeGiftQuota.reason = data.reason;
-  } catch (err) {
-    console.error("[FreeGift] Gagal cek kuota:", err);
-    freeGiftQuota.available = false;
-  }
-};
-
-// [BARU] Buka dialog scan hadiah gratis
-const openFreeGiftScanDialog = () => {
-  freeGiftScanBarcode.value = "";
-  isFreeGiftScanDialogOpen.value = true;
-  nextTick(() => {
-    freeGiftScanInputRef.value?.focus();
-  });
-};
-
-// [BARU] Proses scan barcode hadiah gratis
-const handleFreeGiftScan = async () => {
-  const barcode = freeGiftScanBarcode.value;
-  if (!barcode) return;
-
-  isFreeGiftScanning.value = true;
-  try {
-    const response = await api.get(`/invoice-form/by-barcode/${barcode}`, {
-      params: { gudang: header.gudang.kode },
-    });
-    const product = response.data;
-
-    // Validasi: harus kategori REGULER + nama mengandung COMBED 24S
-    if (!isEligibleFreeGiftItem(product)) {
-      audioError.play().catch(() => {});
-      toast.error(`${product.nama} bukan barang COMBED 24S. Scan barang lain untuk hadiah gratis.`);
-      nextTick(() => {
-        freeGiftScanInputRef.value?.select();
-      });
-      return;
-    }
-
-    // [BARU] Validasi: ukuran hadiah tidak boleh lebih besar dari ukuran yang dibeli
-    if (!isFreeGiftSizeAllowed(product.ukuran, items.value)) {
-      audioError.play().catch(() => {});
-      toast.error(
-        `Ukuran hadiah (${product.ukuran}) tidak boleh lebih besar dari ukuran produk yang dibeli.`
-      );
-      nextTick(() => {
-        freeGiftScanInputRef.value?.select();
-      });
-      return;
-    }
-
-    // Tambahkan sebagai item hadiah gratis
-    items.value.push({
-      id: Date.now(),
-      kode: product.kode,
-      nama: `${product.nama} 🎁 HADIAH GRATIS`,
-      ukuran: product.ukuran,
-      stok: product.stok,
-      jumlah: 1,
-      harga: 0,
-      diskonPersen: 0,
-      diskonRp: 0,
-      total: 0,
-      barcode: product.barcode,
-      qtyso: 0,
-      kategori: product.kategori || "",
-      terhitungPromo: false,
-      _isHargaEditable: false,
-      isFreeGift: true, // [KUNCI] flag hadiah gratis
-    });
-    addNewRow();
-    jumpToLastPage();
-
-    // Kunci promo ini di header agar backend tahu harus reserve slot saat save
-    header.proNomorFreeItem = PROMO_GRAND_OPENING_K12.proNomor;
-
-    freeGiftQuota.available = false;
-    isFreeGiftScanDialogOpen.value = false;
-    audioSuccess.play().catch(() => {});
-    toast.success(`🎁 Hadiah gratis ditambahkan: ${product.nama}`);
-    calculateTotals();
-  } catch (error: unknown) {
-    audioError.play().catch(() => {});
-    if (axios.isAxiosError(error) && error.response) {
-      toast.error(error.response.data?.message || `Barcode ${barcode} tidak valid.`);
-    } else {
-      toast.error(`Barcode ${barcode} tidak valid.`);
-    }
-    nextTick(() => {
-      freeGiftScanInputRef.value?.select();
-    });
-  } finally {
-    isFreeGiftScanning.value = false;
-    freeGiftScanBarcode.value = "";
-    if (isFreeGiftScanDialogOpen.value) {
-      nextTick(() => freeGiftScanInputRef.value?.focus());
-    }
-  }
-};
-
-let freeGiftCheckTimer: ReturnType<typeof setTimeout>;
-const debouncedCheckFreeGiftQuota = (): void => {
-  clearTimeout(freeGiftCheckTimer);
-  freeGiftCheckTimer = setTimeout(() => {
-    checkFreeGiftQuota();
-  }, 400);
-};
-
 const closePromoDialog = () => {
   isPromoConfirmVisible.value = false;
   lastSuggestedPromo.value = pendingPromoData.nomor;
 };
 
 const handleProceedToPayment = async () => {
+  const freeGiftViolation = getFreeGiftViolation();
+  if (freeGiftViolation) {
+    toast.error(freeGiftViolation);
+    return;
+  }
+
   if (freeGiftQuota.available && !items.value.some((i) => i.isFreeGift)) {
     const confirmed = await new Promise<boolean>((resolve) => {
-      showConfirmation(
-        "⚠️ Hadiah Gratis Belum Diambil!",
-        `Customer ini berhak dapat COMBED 24S gratis (Sisa kuota: ${freeGiftQuota.sisaKuota}), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?`,
-        () => resolve(true)
+      showConfirmation("⚠️ Hadiah Gratis Belum Diambil!", getFreeGiftReminderText(), () =>
+        resolve(true)
       );
       const unwatch = watch(
         () => dialogConfirm.show,
@@ -4173,8 +4064,14 @@ watch(
                 <div class="banner-text">
                   <div class="banner-title">🎉 Hadiah Gratis Tersedia!</div>
                   <div class="banner-subtitle">
-                    Customer berhak dapat COMBED 24S gratis — Sisa kuota:
-                    <strong>{{ freeGiftQuota.sisaKuota }}</strong>
+                    <template v-if="freeGiftCampaign === 'B3G1'">
+                      Beli 3 pcs COMBED 24S — customer berhak 1 kaos COMBED 24S gratis (ukuran
+                      terkecil yang dibeli)
+                    </template>
+                    <template v-else>
+                      Customer berhak dapat COMBED 24S gratis — Sisa kuota:
+                      <strong>{{ freeGiftQuota.sisaKuota }}</strong>
+                    </template>
                   </div>
                 </div>
                 <v-btn
@@ -4465,7 +4362,13 @@ watch(
           </div>
           <div class="header-text">
             <div class="header-title">Scan Hadiah Gratis</div>
-            <div class="header-subtitle">Grand Opening K12</div>
+            <div class="header-subtitle">
+              {{
+                freeGiftCampaign === "B3G1"
+                  ? "Anniversary 7 Tahun — Buy 3 Get 1"
+                  : "Grand Opening K12"
+              }}
+            </div>
           </div>
           <v-btn
             icon="mdi-close"
@@ -4486,6 +4389,10 @@ watch(
           >
             Silakan scan barcode barang <strong>COMBED 24S</strong> yang dipilih customer sebagai
             hadiah gratis.
+            <template v-if="freeGiftCampaign === 'B3G1' && freeGiftRequiredSize">
+              Ukuran wajib <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
+              dibeli).
+            </template>
           </v-alert>
 
           <v-text-field

@@ -358,6 +358,8 @@ const freeGiftInputRefEl = freeGift.freeGiftScanInputRef;
 const isFreeGiftScanDialogOpen = freeGift.isFreeGiftScanDialogOpen;
 const freeGiftScanBarcode = freeGift.freeGiftScanBarcode;
 const isFreeGiftScanning = freeGift.isFreeGiftScanning;
+const freeGiftCampaign = freeGift.freeGiftCampaign;
+const freeGiftRequiredSize = freeGift.freeGiftRequiredSize;
 
 // Alias ke state composable
 const promoNotification = autoPromo.notification;
@@ -1205,12 +1207,15 @@ const save = async () => {
 
   if (tipeKunjungan === "CANCEL") return; // Batalkan proses simpan jika kasir klik "Batal Simpan"
 
+  const freeGiftViolation = freeGift.getFreeGiftViolation();
+  if (freeGiftViolation) {
+    toast.error(freeGiftViolation);
+    return;
+  }
+
   if (freeGift.freeGiftQuota.available && !items.value.some((i) => i.isFreeGift)) {
     const confirmed = await new Promise<boolean>((resolve) => {
-      showConfirmation(
-        () => resolve(true),
-        `⚠️ Customer ini berhak dapat COMBED 24S gratis (Sisa kuota: ${freeGift.freeGiftQuota.sisaKuota}), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?`
-      );
+      showConfirmation(() => resolve(true), freeGift.getFreeGiftReminderText());
     });
     if (!confirmed) return;
   }
@@ -2665,8 +2670,14 @@ onMounted(async () => {
               <div class="banner-text">
                 <div class="banner-title">🎉 Hadiah Gratis Tersedia!</div>
                 <div class="banner-subtitle">
-                  Customer berhak dapat COMBED 24S gratis — Sisa kuota:
-                  <strong>{{ freeGift.freeGiftQuota.sisaKuota }}</strong>
+                  <template v-if="freeGiftCampaign === 'B3G1'">
+                    Beli 3 pcs COMBED 24S — customer berhak 1 kaos COMBED 24S gratis (ukuran
+                    terkecil yang dibeli)
+                  </template>
+                  <template v-else>
+                    Customer berhak dapat COMBED 24S gratis — Sisa kuota:
+                    <strong>{{ freeGift.freeGiftQuota.sisaKuota }}</strong>
+                  </template>
                 </div>
               </div>
               <v-btn
@@ -3011,7 +3022,13 @@ onMounted(async () => {
           </div>
           <div class="header-text">
             <div class="header-title">Scan Hadiah Gratis</div>
-            <div class="header-subtitle">Grand Opening K12</div>
+            <div class="header-subtitle">
+              {{
+                freeGiftCampaign === "B3G1"
+                  ? "Anniversary 7 Tahun — Buy 3 Get 1"
+                  : "Grand Opening K12"
+              }}
+            </div>
           </div>
           <v-btn
             icon="mdi-close"
@@ -3031,6 +3048,10 @@ onMounted(async () => {
           >
             Silakan scan barcode barang <strong>COMBED 24S</strong> yang dipilih customer sebagai
             hadiah gratis.
+            <template v-if="freeGiftCampaign === 'B3G1' && freeGiftRequiredSize">
+              Ukuran wajib <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
+              dibeli).
+            </template>
           </v-alert>
           <v-text-field
             ref="freeGiftInputRefEl"

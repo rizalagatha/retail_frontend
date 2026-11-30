@@ -196,3 +196,112 @@ export const calcFreeGiftEligibleSubtotal = (
     return sum + (item.harga || 0) * (item.jumlah || 0);
   }, 0);
 };
+
+// --- ANNIVERSARY 7 TAHUN: BUY 3 GET 1 (7-13 Des 2026) ---
+// WAJIB disinkronkan manual dengan PROMO_B3G1 di invoiceFormService.js
+export const PROMO_ANNIVERSARY_B3G1 = {
+  proNomor: "PRO-2026-0XX", // <- isi dari hasil SQL
+  minPaidQty: 3,
+} as const;
+
+const B3G1_CABANG: readonly string[] = [
+  "K01",
+  "K02",
+  "K03",
+  "K04",
+  "K05",
+  "K06",
+  "K07",
+  "K08",
+  "K09",
+  "K10",
+  "K11",
+  "K12",
+  "K13",
+];
+
+export type FreeGiftCampaign = "K12" | "B3G1";
+
+export interface FreeGiftLine {
+  kode?: string;
+  nama?: string;
+  kategori?: string;
+  ukuran?: string;
+  jumlah?: number;
+  diskonPersen?: number;
+  diskonRp?: number;
+  isFreeGift?: boolean;
+}
+
+export const resolveFreeGiftCampaign = (
+  cabang: string,
+  activePromoNomors: string[]
+): FreeGiftCampaign | null => {
+  if (B3G1_CABANG.includes(cabang) && activePromoNomors.includes(PROMO_ANNIVERSARY_B3G1.proNomor)) {
+    return "B3G1";
+  }
+  if (isGrandOpeningK12Active(cabang, activePromoNomors)) return "K12";
+  return null;
+};
+
+// Barang berbayar yang dihitung untuk B3G1: COMBED 24S (semua warna), bukan hadiah
+const getB3g1PaidItems = (items: FreeGiftLine[]): FreeGiftLine[] =>
+  items.filter(
+    (item) =>
+      !!item.kode && !item.isFreeGift && (item.jumlah || 0) > 0 && isEligibleFreeGiftItem(item)
+  );
+
+export const calcB3g1PaidQty = (items: FreeGiftLine[]): number =>
+  getB3g1PaidItems(items).reduce((sum, item) => sum + (item.jumlah || 0), 0);
+
+export const getB3g1SmallestSize = (items: FreeGiftLine[]): string | null => {
+  const paid = getB3g1PaidItems(items);
+  if (paid.length === 0) return null;
+  const smallest = paid.reduce((min, cur) =>
+    getSizeRank(cur.ukuran || "") < getSizeRank(min.ukuran || "") ? cur : min
+  );
+  return (smallest.ukuran || "").toUpperCase().trim();
+};
+
+export const isB3g1GiftSizeAllowed = (giftUkuran: string, items: FreeGiftLine[]): boolean => {
+  const smallest = getB3g1SmallestSize(items);
+  if (!smallest) return false;
+  const gift = (giftUkuran || "").toUpperCase().trim();
+  const giftRank = getSizeRank(gift);
+  const smallestRank = getSizeRank(smallest);
+  // Ukuran tak dikenal (rank 999) dibandingkan sebagai teks, bukan sebagai rank
+  if (giftRank === 999 || smallestRank === 999) return gift === smallest;
+  return giftRank === smallestRank;
+};
+
+// Tidak bisa digabung Maps 5% / Diskon Member: barang COMBED 24S berbayar tidak boleh punya diskon
+export const getB3g1DiscountViolation = (items: FreeGiftLine[]): string | null => {
+  const hasDiscount = getB3g1PaidItems(items).some(
+    (item) => (item.diskonPersen || 0) > 0 || (item.diskonRp || 0) > 0
+  );
+  return hasDiscount
+    ? "Promo Buy 3 Get 1 tidak bisa digabung dengan Maps Review 5% atau Diskon Member. Hapus diskon pada barang COMBED 24S."
+    : null;
+};
+
+export const getB3g1Violation = (items: FreeGiftLine[]): string | null => {
+  const gifts = items.filter((item) => item.isFreeGift);
+  if (gifts.length === 0) return null;
+
+  if (gifts.length > 1 || gifts.some((g) => (g.jumlah || 0) !== 1)) {
+    return "Promo Buy 3 Get 1 hanya boleh 1 pcs hadiah gratis per transaksi (tidak berlaku kelipatan).";
+  }
+
+  const paidQty = calcB3g1PaidQty(items);
+  if (paidQty < PROMO_ANNIVERSARY_B3G1.minPaidQty) {
+    return `Hadiah gratis tidak valid: pembelian COMBED 24S baru ${paidQty} pcs (minimal ${PROMO_ANNIVERSARY_B3G1.minPaidQty} pcs).`;
+  }
+
+  if (!isB3g1GiftSizeAllowed(gifts[0].ukuran || "", items)) {
+    return `Ukuran hadiah gratis harus ${getB3g1SmallestSize(
+      items
+    )} (ukuran terkecil yang dibeli).`;
+  }
+
+  return getB3g1DiscountViolation(items);
+};

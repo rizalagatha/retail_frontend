@@ -14,25 +14,19 @@ import { AppConfig } from "@/config/appConfig";
 // --- Inisialisasi & State ---
 interface SalesVsTargetItem {
   tahun: number;
-  bulan_dari: number;
-  bulan_sampai: number;
+  bulan: number;
   kode_cabang: string;
   nama_cabang: string;
   qty_bulan_ini: number;
   nominal_bulan_ini: number;
   target_bulan_ini: number;
-  persen_target_bulan_ini?: number;
   qty_bulan_lalu: number;
   nominal_bulan_lalu: number;
-  persen_bulan_lalu?: number;
   realisasi_kumulatif: number;
   target_kumulatif: number;
-  persen_target_kumulatif?: number;
   realisasi_bulan_ini_thn_lalu: number;
-  persen_thn_lalu?: number;
   realisasi_akhir_tahun: number;
   target_akhir_tahun: number;
-  persen_target_akhir_tahun?: number;
 }
 interface TotalSummary {
   qty_bulan_ini: number;
@@ -50,6 +44,12 @@ interface TotalSummary {
   realisasi_akhir_tahun: number;
   target_akhir_tahun: number;
   persen_target_akhir_tahun: number;
+}
+// Satu blok = semua store pada satu bulan
+interface MonthBlock {
+  bulan: number;
+  rows: SalesVsTargetItem[];
+  totals: TotalSummary;
 }
 
 const toast = useToast();
@@ -83,11 +83,7 @@ const monthOptions = [
 ];
 
 const namaBulan = (b: number) => monthOptions.find((m) => m.value === b)?.title || String(b);
-const bulanPendek = (b: number) => namaBulan(b).slice(0, 3);
-const periodeLabel = (dari: number, sampai: number) =>
-  dari === sampai ? bulanPendek(dari) : `${bulanPendek(dari)}–${bulanPendek(sampai)}`;
 
-const isRange = computed(() => filters.bulanDari !== filters.bulanSampai);
 // "Sampai" tidak boleh lebih kecil dari "Dari"
 const sampaiOptions = computed(() => monthOptions.filter((m) => m.value >= filters.bulanDari));
 const onBulanDariChange = (value: number) => {
@@ -96,21 +92,12 @@ const onBulanDariChange = (value: number) => {
 };
 
 const periodeText = computed(() =>
-  isRange.value
-    ? `${namaBulan(filters.bulanDari)} – ${namaBulan(filters.bulanSampai)} ${filters.tahun}`
-    : `${namaBulan(filters.bulanDari)} ${filters.tahun}`
+  filters.bulanDari === filters.bulanSampai
+    ? `${namaBulan(filters.bulanDari)} ${filters.tahun}`
+    : `${namaBulan(filters.bulanDari)} – ${namaBulan(filters.bulanSampai)} ${filters.tahun}`
 );
 
-const buildLabels = (range: boolean, bulanSampai: number) => ({
-  periode: range ? "Periode Dipilih" : "Bulan Ini",
-  lalu: "Bulan Lalu",
-  kumulatif: range ? `Kum. s.d ${namaBulan(bulanSampai)}` : "Kum. s.d Bulan Ini",
-  tahunLalu: range ? "Periode Sama Tahun Lalu" : "Bulan Ini Tahun Lalu",
-  akhir: "s.d Akhir Tahun",
-});
-type Labels = ReturnType<typeof buildLabels>;
-const labels = computed(() => buildLabels(isRange.value, filters.bulanSampai));
-
+// --- Perhitungan total (per bulan) ---
 const computeTotals = (list: SalesVsTargetItem[]): TotalSummary => {
   // Bulatkan angka sesuai konfigurasi global (ROUND_1, ROUND_50, dll)
   const rnd = (val: number) => applyRoundingPolicy(val, AppConfig.roundingPolicy);
@@ -150,7 +137,37 @@ const computeTotals = (list: SalesVsTargetItem[]): TotalSummary => {
   };
 };
 
-// --- Spesifikasi kolom Excel (dipakai untuk header, baris data, merge, dan grand total) ---
+// Kelompokkan baris per bulan (urut bulan), lengkap dengan subtotalnya
+const groupByMonth = (list: SalesVsTargetItem[]): MonthBlock[] => {
+  const groups = new Map<number, SalesVsTargetItem[]>();
+  for (const item of list) {
+    const group = groups.get(item.bulan);
+    if (group) group.push(item);
+    else groups.set(item.bulan, [item]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([bulan, rows]) => ({ bulan, rows, totals: computeTotals(rows) }));
+};
+
+const blockByMonth = computed(
+  () => new Map(groupByMonth(items.value).map((block) => [block.bulan, block]))
+);
+const emptyTotals = computeTotals([]);
+
+const sameRow = (a: SalesVsTargetItem | undefined, b: SalesVsTargetItem) =>
+  a !== undefined && a.kode_cabang === b.kode_cabang;
+const isFirstRow = (item: SalesVsTargetItem) =>
+  sameRow(blockByMonth.value.get(item.bulan)?.rows[0], item);
+const isLastRow = (item: SalesVsTargetItem) => {
+  const rows = blockByMonth.value.get(item.bulan)?.rows;
+  return sameRow(rows?.[rows.length - 1], item);
+};
+const rowNo = (item: SalesVsTargetItem) =>
+  (blockByMonth.value.get(item.bulan)?.rows.findIndex((r) => sameRow(r, item)) ?? -1) + 1;
+const totalsOf = (bulan: number) => blockByMonth.value.get(bulan)?.totals ?? emptyTotals;
+
+// --- Spesifikasi kolom Excel (dipakai untuk header, baris data, merge, dan subtotal) ---
 type CellKind = "text" | "int" | "rupiah" | "pct";
 type ExportGroup = "ident" | "periode" | "lalu" | "kum" | "thnLalu" | "akhir";
 
@@ -163,6 +180,15 @@ interface ExportColumn {
   value: (item: SalesVsTargetItem, index: number) => string | number;
   total?: (t: TotalSummary) => number;
 }
+
+const GROUP_TITLES: Record<ExportGroup, string> = {
+  ident: "",
+  periode: "Bulan Ini",
+  lalu: "Bulan Lalu",
+  kum: "Kum. s.d Bulan Ini",
+  thnLalu: "Bulan Ini Tahun Lalu",
+  akhir: "s.d Akhir Tahun",
+};
 
 const GROUP_COLORS: Record<ExportGroup, { top: string; sub: string }> = {
   ident: { top: "FFE3F2FD", sub: "FFE3F2FD" },
@@ -177,213 +203,193 @@ const pct = (num: number, den: number): number =>
   den > 0 ? Number(((num / den) * 100).toFixed(2)) : 0;
 const round2 = (v: number): number => Number(v.toFixed(2));
 
-const buildExportColumns = (range: boolean): ExportColumn[] => {
-  const cols: ExportColumn[] = [
-    {
-      group: "ident",
-      header: "No",
-      width: 5,
-      kind: "int",
-      align: "center",
-      value: (_i, idx) => idx + 1,
-    },
-    {
-      group: "ident",
-      header: "Tahun",
-      width: 8,
-      kind: "text",
-      align: "center",
-      value: (i) => i.tahun,
-    },
-    {
-      group: "ident",
-      header: "Periode",
-      width: 12,
-      kind: "text",
-      align: "center",
-      value: (i) => periodeLabel(i.bulan_dari, i.bulan_sampai),
-    },
-    {
-      group: "ident",
-      header: "Kode Cabang",
-      width: 14,
-      kind: "text",
-      align: "left",
-      value: (i) => i.kode_cabang,
-    },
-    {
-      group: "ident",
-      header: "Nama Cabang",
-      width: 26,
-      kind: "text",
-      align: "left",
-      value: (i) => i.nama_cabang,
-    },
+const buildExportColumns = (): ExportColumn[] => [
+  {
+    group: "ident",
+    header: "No",
+    width: 5,
+    kind: "int",
+    align: "center",
+    value: (_i, idx) => idx + 1,
+  },
+  {
+    group: "ident",
+    header: "Tahun",
+    width: 8,
+    kind: "text",
+    align: "center",
+    value: (i) => i.tahun,
+  },
+  {
+    group: "ident",
+    header: "Bulan",
+    width: 8,
+    kind: "text",
+    align: "center",
+    value: (i) => i.bulan,
+  },
+  {
+    group: "ident",
+    header: "Kode Cabang",
+    width: 14,
+    kind: "text",
+    align: "left",
+    value: (i) => i.kode_cabang,
+  },
+  {
+    group: "ident",
+    header: "Nama Cabang",
+    width: 26,
+    kind: "text",
+    align: "left",
+    value: (i) => i.nama_cabang,
+  },
 
-    {
-      group: "periode",
-      header: "Qty",
-      width: 10,
-      kind: "int",
-      align: "right",
-      value: (i) => i.qty_bulan_ini,
-      total: (t) => t.qty_bulan_ini,
-    },
-    {
-      group: "periode",
-      header: "Nominal",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.nominal_bulan_ini,
-      total: (t) => t.nominal_bulan_ini,
-    },
-    {
-      group: "periode",
-      header: "Target",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.target_bulan_ini,
-      total: (t) => t.target_bulan_ini,
-    },
-    {
-      group: "periode",
-      header: "%",
-      width: 8,
-      kind: "pct",
-      align: "right",
-      value: (i) => pct(i.nominal_bulan_ini, i.target_bulan_ini),
-      total: (t) => round2(t.persen_target_bulan_ini),
-    },
-  ];
+  {
+    group: "periode",
+    header: "Qty",
+    width: 10,
+    kind: "int",
+    align: "right",
+    value: (i) => i.qty_bulan_ini,
+    total: (t) => t.qty_bulan_ini,
+  },
+  {
+    group: "periode",
+    header: "Nominal",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.nominal_bulan_ini,
+    total: (t) => t.nominal_bulan_ini,
+  },
+  {
+    group: "periode",
+    header: "Target",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.target_bulan_ini,
+    total: (t) => t.target_bulan_ini,
+  },
+  {
+    group: "periode",
+    header: "%",
+    width: 8,
+    kind: "pct",
+    align: "right",
+    value: (i) => pct(i.nominal_bulan_ini, i.target_bulan_ini),
+    total: (t) => round2(t.persen_target_bulan_ini),
+  },
 
-  // Bulan Lalu hanya bermakna untuk satu bulan
-  if (!range) {
-    cols.push(
-      {
-        group: "lalu",
-        header: "Qty",
-        width: 10,
-        kind: "int",
-        align: "right",
-        value: (i) => i.qty_bulan_lalu,
-        total: (t) => t.qty_bulan_lalu,
-      },
-      {
-        group: "lalu",
-        header: "Nominal",
-        width: 18,
-        kind: "rupiah",
-        align: "right",
-        value: (i) => i.nominal_bulan_lalu,
-        total: (t) => t.nominal_bulan_lalu,
-      },
-      {
-        group: "lalu",
-        header: "%",
-        width: 8,
-        kind: "pct",
-        align: "right",
-        value: (i) => pct(i.nominal_bulan_ini, i.nominal_bulan_lalu),
-        total: (t) => round2(t.persen_bulan_lalu),
-      }
-    );
-  }
+  {
+    group: "lalu",
+    header: "Qty",
+    width: 10,
+    kind: "int",
+    align: "right",
+    value: (i) => i.qty_bulan_lalu,
+    total: (t) => t.qty_bulan_lalu,
+  },
+  {
+    group: "lalu",
+    header: "Nominal",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.nominal_bulan_lalu,
+    total: (t) => t.nominal_bulan_lalu,
+  },
+  {
+    group: "lalu",
+    header: "%",
+    width: 8,
+    kind: "pct",
+    align: "right",
+    value: (i) => pct(i.nominal_bulan_ini, i.nominal_bulan_lalu),
+    total: (t) => round2(t.persen_bulan_lalu),
+  },
 
-  cols.push(
-    {
-      group: "kum",
-      header: "Realisasi",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.realisasi_kumulatif,
-      total: (t) => t.realisasi_kumulatif,
-    },
-    {
-      group: "kum",
-      header: "Target",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.target_kumulatif,
-      total: (t) => t.target_kumulatif,
-    },
-    {
-      group: "kum",
-      header: "%",
-      width: 8,
-      kind: "pct",
-      align: "right",
-      value: (i) => pct(i.realisasi_kumulatif, i.target_kumulatif),
-      total: (t) => round2(t.persen_target_kumulatif),
-    },
-    {
-      group: "thnLalu",
-      header: "Realisasi",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.realisasi_bulan_ini_thn_lalu,
-      total: (t) => t.realisasi_bulan_ini_thn_lalu,
-    },
-    {
-      group: "thnLalu",
-      header: "%",
-      width: 8,
-      kind: "pct",
-      align: "right",
-      value: (i) => pct(i.nominal_bulan_ini, i.realisasi_bulan_ini_thn_lalu),
-      total: (t) => round2(t.persen_thn_lalu),
-    },
-    {
-      group: "akhir",
-      header: "Realisasi",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.realisasi_akhir_tahun,
-      total: (t) => t.realisasi_akhir_tahun,
-    },
-    {
-      group: "akhir",
-      header: "Target",
-      width: 18,
-      kind: "rupiah",
-      align: "right",
-      value: (i) => i.target_akhir_tahun,
-      total: (t) => t.target_akhir_tahun,
-    },
-    {
-      group: "akhir",
-      header: "%",
-      width: 8,
-      kind: "pct",
-      align: "right",
-      value: (i) => pct(i.realisasi_kumulatif, i.target_akhir_tahun),
-      total: (t) => round2(t.persen_target_akhir_tahun),
-    }
-  );
+  {
+    group: "kum",
+    header: "Realisasi",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.realisasi_kumulatif,
+    total: (t) => t.realisasi_kumulatif,
+  },
+  {
+    group: "kum",
+    header: "Target",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.target_kumulatif,
+    total: (t) => t.target_kumulatif,
+  },
+  {
+    group: "kum",
+    header: "%",
+    width: 8,
+    kind: "pct",
+    align: "right",
+    value: (i) => pct(i.realisasi_kumulatif, i.target_kumulatif),
+    total: (t) => round2(t.persen_target_kumulatif),
+  },
 
-  return cols;
-};
+  {
+    group: "thnLalu",
+    header: "Realisasi",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.realisasi_bulan_ini_thn_lalu,
+    total: (t) => t.realisasi_bulan_ini_thn_lalu,
+  },
+  {
+    group: "thnLalu",
+    header: "%",
+    width: 8,
+    kind: "pct",
+    align: "right",
+    value: (i) => pct(i.nominal_bulan_ini, i.realisasi_bulan_ini_thn_lalu),
+    total: (t) => round2(t.persen_thn_lalu),
+  },
 
-const buildExportWorkbook = (
-  rows: SalesVsTargetItem[],
-  range: boolean,
-  lbl: Labels
-): ExcelJS.Workbook => {
-  const columns = buildExportColumns(range);
+  {
+    group: "akhir",
+    header: "Realisasi",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.realisasi_akhir_tahun,
+    total: (t) => t.realisasi_akhir_tahun,
+  },
+  {
+    group: "akhir",
+    header: "Target",
+    width: 18,
+    kind: "rupiah",
+    align: "right",
+    value: (i) => i.target_akhir_tahun,
+    total: (t) => t.target_akhir_tahun,
+  },
+  {
+    group: "akhir",
+    header: "%",
+    width: 8,
+    kind: "pct",
+    align: "right",
+    value: (i) => pct(i.realisasi_kumulatif, i.target_akhir_tahun),
+    total: (t) => round2(t.persen_target_akhir_tahun),
+  },
+];
+
+// Satu sheet, semua bulan: header di atas, lalu blok per bulan (judul bulan, baris store, subtotal)
+const buildExportWorkbook = (rows: SalesVsTargetItem[]): ExcelJS.Workbook => {
+  const columns = buildExportColumns();
   const identCount = columns.filter((c) => c.group === "ident").length;
-  const groupTitles: Record<ExportGroup, string> = {
-    ident: "",
-    periode: lbl.periode,
-    lalu: lbl.lalu,
-    kum: lbl.kumulatif,
-    thnLalu: lbl.tahunLalu,
-    akhir: lbl.akhir,
-  };
 
   const borderThin: Partial<ExcelJS.Borders> = {
     top: { style: "thin" },
@@ -417,7 +423,7 @@ const buildExportWorkbook = (
   const row1 = sheet.addRow(
     columns.map((c, idx) => {
       if (c.group === "ident") return c.header;
-      return idx === 0 || columns[idx - 1].group !== c.group ? groupTitles[c.group] : "";
+      return idx === 0 || columns[idx - 1].group !== c.group ? GROUP_TITLES[c.group] : "";
     })
   );
   row1.height = 28;
@@ -431,7 +437,7 @@ const buildExportWorkbook = (
     styleHeader(cell, GROUP_COLORS[columns[colNum - 1].group].sub)
   );
 
-  // Merge: kolom identitas vertikal, grup horizontal
+  // Merge header: kolom identitas vertikal, grup horizontal
   columns.forEach((c, idx) => {
     if (c.group === "ident") sheet.mergeCells(1, idx + 1, 2, idx + 1);
   });
@@ -445,74 +451,58 @@ const buildExportWorkbook = (
     start = end + 1;
   }
 
-  // Data
-  rows.forEach((item, index) => {
-    const dataRow = sheet.addRow(columns.map((c) => c.value(item, index)));
-    dataRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
-      const col = columns[colNum - 1];
-      cell.border = borderThin;
-      cell.alignment = { vertical: "middle", horizontal: col.align };
-      applyNumFmt(cell, col);
-    });
-  });
+  // Blok per bulan
+  for (const block of groupByMonth(rows)) {
+    const judul = `${namaBulan(block.bulan).toUpperCase()} ${block.rows[0].tahun}`;
 
-  // Grand total (mengikuti store yang dipilih)
-  const totals = computeTotals(rows);
-  const totalRow = sheet.addRow(
-    columns.map((c, idx) => (idx === 0 ? "GRAND TOTAL :" : c.total ? c.total(totals) : ""))
-  );
-  totalRow.height = 22;
-  sheet.mergeCells(totalRow.number, 1, totalRow.number, identCount);
-  totalRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
-    cell.font = { bold: true };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F5F5" } };
-    cell.border = borderMedium;
-    cell.alignment = { vertical: "middle", horizontal: "right" };
-    applyNumFmt(cell, columns[colNum - 1]);
-  });
+    const band = sheet.addRow([judul]);
+    band.height = 20;
+    sheet.mergeCells(band.number, 1, band.number, columns.length);
+    const bandCell = band.getCell(1);
+    bandCell.font = { bold: true, color: { argb: "FF37474F" } };
+    bandCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFECEFF1" } };
+    bandCell.alignment = { horizontal: "left", vertical: "middle" };
+    bandCell.border = borderThin;
+
+    block.rows.forEach((item, index) => {
+      const dataRow = sheet.addRow(columns.map((c) => c.value(item, index)));
+      dataRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
+        const col = columns[colNum - 1];
+        cell.border = borderThin;
+        cell.alignment = { vertical: "middle", horizontal: col.align };
+        applyNumFmt(cell, col);
+      });
+    });
+
+    const subRow = sheet.addRow(
+      columns.map((c, idx) =>
+        idx === 0
+          ? `SUBTOTAL ${namaBulan(block.bulan).toUpperCase()} :`
+          : c.total
+          ? c.total(block.totals)
+          : ""
+      )
+    );
+    subRow.height = 22;
+    sheet.mergeCells(subRow.number, 1, subRow.number, identCount);
+    subRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
+      cell.font = { bold: true };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F5F5" } };
+      cell.border = borderMedium;
+      cell.alignment = { vertical: "middle", horizontal: "right" };
+      applyNumFmt(cell, columns[colNum - 1]);
+    });
+  }
 
   sheet.views = [{ state: "frozen", xSplit: identCount, ySplit: 2 }];
   return workbook;
 };
 
-// const headers = [
-//   { title: 'No', key: 'no', sortable: false, width: '50px', rowspan: 2 },
-//   { title: 'Tahun', key: 'tahun', rowspan: 2 },
-//   { title: 'Bulan', key: 'bulan', rowspan: 2 },
-//   { title: 'Kode Cabang', key: 'kode_cabang', rowspan: 2 },
-//   { title: 'Nama Cabang', key: 'nama_cabang', minWidth: '200px', rowspan: 2 },
-//   { title: 'Bulan Ini', colspan: 4, align: 'center' },
-//   { title: 'Bulan Lalu', colspan: 3, align: 'center' },
-//   { title: 'Kum. s.d Bulan Ini', colspan: 3, align: 'center' },
-//   { title: 'Bulan Ini Tahun Lalu', colspan: 2, align: 'center' },
-//   { title: 's.d Akhir Tahun', colspan: 3, align: 'center' },
-// ];
-// // Sub-headers untuk kolom yang digabung
-// const subHeaders = [
-//   { title: 'Qty', key: 'qty_bulan_ini', align: 'end' },
-//   { title: 'Nominal', key: 'nominal_bulan_ini', align: 'end' },
-//   { title: 'Target', key: 'target_bulan_ini', align: 'end' },
-//   { title: '%', key: 'persen_target_bulan_ini', align: 'end', sortable: false },
-//   { title: 'Qty', key: 'qty_bulan_lalu', align: 'end' },
-//   { title: 'Nominal', key: 'nominal_bulan_lalu', align: 'end' },
-//   { title: '%', key: 'persen_bulan_lalu', align: 'end', sortable: false },
-//   { title: 'Realisasi', key: 'realisasi_kumulatif', align: 'end' },
-//   { title: 'Target', key: 'target_kumulatif', align: 'end' },
-//   { title: '%', key: 'persen_target_kumulatif', align: 'end', sortable: false },
-//   { title: 'Realisasi', key: 'realisasi_bulan_ini_thn_lalu', align: 'end' },
-//   { title: '%', key: 'persen_thn_lalu', align: 'end', sortable: false },
-//   { title: 'Realisasi', key: 'realisasi_akhir_tahun', align: 'end' }, // Placeholder
-//   { title: 'Target', key: 'target_akhir_tahun', align: 'end' },
-//   { title: '%', key: 'persen_target_akhir_tahun', align: 'end', sortable: false },
-// ];
-
-const totalSummary = computed(() => computeTotals(items.value));
-
+// --- Data & aksi ---
 const canView = computed(() => authStore.can(MENU_ID, "view"));
 // Asumsi export memerlukan izin view
 const canExport = computed(() => authStore.can(MENU_ID, "view"));
 
-// --- Methods ---
 // Penanda request terbaru: respons lama yang telat datang tidak menimpa data baru
 let fetchSeq = 0;
 const fetchData = async () => {
@@ -536,20 +526,31 @@ const isExportDialogOpen = ref(false);
 const isExporting = ref(false);
 const selectedCabang = ref<string[]>([]);
 
+// Daftar store unik (items berisi satu baris per store per bulan)
+const cabangList = computed(() => {
+  const seen = new Map<string, string>();
+  for (const item of items.value) {
+    if (!seen.has(item.kode_cabang)) seen.set(item.kode_cabang, item.nama_cabang);
+  }
+  return [...seen.entries()]
+    .map(([kode, nama]) => ({ kode, nama }))
+    .sort((a, b) => a.kode.localeCompare(b.kode));
+});
+
 const allCabangSelected = computed(
-  () => items.value.length > 0 && selectedCabang.value.length === items.value.length
+  () => cabangList.value.length > 0 && selectedCabang.value.length === cabangList.value.length
 );
 const someCabangSelected = computed(
   () => selectedCabang.value.length > 0 && !allCabangSelected.value
 );
 const toggleAllCabang = (checked: boolean | null) => {
-  selectedCabang.value = checked ? items.value.map((i) => i.kode_cabang) : [];
+  selectedCabang.value = checked ? cabangList.value.map((c) => c.kode) : [];
 };
 
 const openExportDialog = () => {
   if (!canExport.value) return toast.error("Anda tidak memiliki izin untuk mengekspor data.");
   if (items.value.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
-  selectedCabang.value = items.value.map((i) => i.kode_cabang); // default: semua store
+  selectedCabang.value = cabangList.value.map((c) => c.kode); // default: semua store
   isExportDialogOpen.value = true;
 };
 
@@ -560,7 +561,7 @@ const exportToExcel = async () => {
 
   isExporting.value = true;
   try {
-    const workbook = buildExportWorkbook(rows, isRange.value, labels.value);
+    const workbook = buildExportWorkbook(rows);
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -576,7 +577,7 @@ const exportToExcel = async () => {
     URL.revokeObjectURL(url);
 
     isExportDialogOpen.value = false;
-    toast.success(`Data ${rows.length} store berhasil diekspor.`);
+    toast.success(`Data ${selectedCabang.value.length} store berhasil diekspor.`);
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data.");
@@ -592,12 +593,12 @@ onMounted(() => {
     toast.error("Anda tidak memiliki izin untuk melihat halaman ini.");
     items.value = []; // Pastikan data kosong
   }
-  // Tidak perlu memanggil fetchData/fetchCabangOptions di sini
-  // karena watch immediate: true akan melakukannya (setelah cek izin)
+  // Tidak perlu memanggil fetchData di sini karena watch immediate: true
+  // akan melakukannya (setelah cek izin)
   // ------------------------------------
 });
 
-// Memantau SEMUA perubahan di object 'filters'
+// Watcher ini akan memantau SEMUA perubahan di object 'filters'
 watch(
   filters,
   () => {
@@ -686,10 +687,11 @@ watch(
           <!-- Multi-Level Header menggunakan slot #thead -->
           <template #thead>
             <thead>
+              <!-- Baris Header Level 1 (Grup) -->
               <tr>
                 <th rowspan="2" class="text-center font-weight-bold border-header">No</th>
                 <th rowspan="2" class="text-center font-weight-bold border-header">Tahun</th>
-                <th rowspan="2" class="text-center font-weight-bold border-header">Periode</th>
+                <th rowspan="2" class="text-center font-weight-bold border-header">Bulan</th>
                 <th rowspan="2" class="text-center font-weight-bold border-header">Kode Cabang</th>
                 <th
                   rowspan="2"
@@ -702,33 +704,34 @@ watch(
                   colspan="4"
                   class="text-center font-weight-bold border-header bg-blue-lighten-4"
                 >
-                  {{ labels.periode }}
+                  Bulan Ini
                 </th>
                 <th
-                  v-if="!isRange"
                   colspan="3"
                   class="text-center font-weight-bold border-header bg-green-lighten-4"
                 >
-                  {{ labels.lalu }}
+                  Bulan Lalu
                 </th>
                 <th
                   colspan="3"
                   class="text-center font-weight-bold border-header bg-orange-lighten-4"
                 >
-                  {{ labels.kumulatif }}
+                  Kum. s.d Bulan Ini
                 </th>
                 <th
                   colspan="2"
                   class="text-center font-weight-bold border-header bg-purple-lighten-4"
                 >
-                  {{ labels.tahunLalu }}
+                  Bulan Ini Tahun Lalu
                 </th>
                 <th colspan="3" class="text-center font-weight-bold border-header bg-red-lighten-4">
-                  {{ labels.akhir }}
+                  s.d Akhir Tahun
                 </th>
               </tr>
 
+              <!-- Baris Header Level 2 (Detail Kolom) -->
               <tr>
+                <!-- Bulan Ini -->
                 <th class="text-center font-weight-bold border-header bg-blue-lighten-5">Qty</th>
                 <th class="text-center font-weight-bold border-header bg-blue-lighten-5">
                   Nominal
@@ -736,14 +739,14 @@ watch(
                 <th class="text-center font-weight-bold border-header bg-blue-lighten-5">Target</th>
                 <th class="text-center font-weight-bold border-header bg-blue-lighten-5">%</th>
 
-                <template v-if="!isRange">
-                  <th class="text-center font-weight-bold border-header bg-green-lighten-5">Qty</th>
-                  <th class="text-center font-weight-bold border-header bg-green-lighten-5">
-                    Nominal
-                  </th>
-                  <th class="text-center font-weight-bold border-header bg-green-lighten-5">%</th>
-                </template>
+                <!-- Bulan Lalu -->
+                <th class="text-center font-weight-bold border-header bg-green-lighten-5">Qty</th>
+                <th class="text-center font-weight-bold border-header bg-green-lighten-5">
+                  Nominal
+                </th>
+                <th class="text-center font-weight-bold border-header bg-green-lighten-5">%</th>
 
+                <!-- Kumulatif -->
                 <th class="text-center font-weight-bold border-header bg-orange-lighten-5">
                   Realisasi
                 </th>
@@ -752,11 +755,13 @@ watch(
                 </th>
                 <th class="text-center font-weight-bold border-header bg-orange-lighten-5">%</th>
 
+                <!-- Tahun Lalu -->
                 <th class="text-center font-weight-bold border-header bg-purple-lighten-5">
                   Realisasi
                 </th>
                 <th class="text-center font-weight-bold border-header bg-purple-lighten-5">%</th>
 
+                <!-- Akhir Tahun -->
                 <th class="text-center font-weight-bold border-header bg-red-lighten-5">
                   Realisasi
                 </th>
@@ -766,13 +771,18 @@ watch(
             </thead>
           </template>
 
-          <template #item="{ item, index }">
-            <tr>
-              <td class="text-center border-cell">{{ index + 1 }}</td>
-              <td class="text-center border-cell">{{ item.tahun }}</td>
-              <td class="text-center border-cell">
-                {{ periodeLabel(item.bulan_dari, item.bulan_sampai) }}
+          <!-- Blok per bulan: judul bulan di baris pertama, subtotal di baris terakhir -->
+          <template #item="{ item }">
+            <tr v-if="isFirstRow(item)" class="month-band">
+              <td colspan="20" class="border-cell font-weight-bold">
+                {{ namaBulan(item.bulan).toUpperCase() }} {{ item.tahun }}
               </td>
+            </tr>
+
+            <tr>
+              <td class="text-center border-cell">{{ rowNo(item) }}</td>
+              <td class="text-center border-cell">{{ item.tahun }}</td>
+              <td class="text-center border-cell">{{ item.bulan }}</td>
               <td class="border-cell">{{ item.kode_cabang }}</td>
               <td class="border-cell">{{ item.nama_cabang }}</td>
 
@@ -787,23 +797,15 @@ watch(
                 }}%
               </td>
 
-              <template v-if="!isRange">
-                <td class="text-end border-cell">{{ formatRupiah(item.qty_bulan_lalu) }}</td>
-              </template>
-
-              <template v-if="!isRange">
-                <td class="text-end border-cell">{{ formatRupiah(item.nominal_bulan_lalu) }}</td>
-              </template>
-
-              <template v-if="!isRange">
-                <td class="text-end border-cell">
-                  {{
-                    item.nominal_bulan_lalu > 0
-                      ? ((item.nominal_bulan_ini / item.nominal_bulan_lalu) * 100).toFixed(2)
-                      : 0
-                  }}%
-                </td>
-              </template>
+              <td class="text-end border-cell">{{ formatRupiah(item.qty_bulan_lalu) }}</td>
+              <td class="text-end border-cell">{{ formatRupiah(item.nominal_bulan_lalu) }}</td>
+              <td class="text-end border-cell">
+                {{
+                  item.nominal_bulan_lalu > 0
+                    ? ((item.nominal_bulan_ini / item.nominal_bulan_lalu) * 100).toFixed(2)
+                    : 0
+                }}%
+              </td>
 
               <td class="text-end border-cell">{{ formatRupiah(item.realisasi_kumulatif) }}</td>
               <td class="text-end border-cell">{{ formatRupiah(item.target_kumulatif) }}</td>
@@ -841,64 +843,60 @@ watch(
                 }}%
               </td>
             </tr>
-          </template>
 
-          <template #tfoot>
-            <tr class="bg-grey-lighten-3 font-weight-bold">
-              <td colspan="5" class="text-end border-cell">GRAND TOTAL :</td>
-
-              <td class="text-end border-cell">{{ formatRupiah(totalSummary.qty_bulan_ini) }}</td>
-              <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.nominal_bulan_ini) }}
-              </td>
-              <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.target_bulan_ini) }}
-              </td>
-              <td class="text-end border-cell">
-                {{ totalSummary.persen_target_bulan_ini?.toFixed(2) }}%
-              </td>
-
-              <template v-if="!isRange">
-                <td class="text-end border-cell">
-                  {{ formatRupiah(totalSummary.qty_bulan_lalu) }}
-                </td>
-              </template>
-
-              <template v-if="!isRange">
-                <td class="text-end border-cell">
-                  {{ formatRupiah(totalSummary.nominal_bulan_lalu) }}
-                </td>
-              </template>
-
-              <template v-if="!isRange">
-                <td class="text-end border-cell">
-                  {{ totalSummary.persen_bulan_lalu?.toFixed(2) }}%
-                </td>
-              </template>
-
-              <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.realisasi_kumulatif) }}
-              </td>
-              <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.target_kumulatif) }}
-              </td>
-              <td class="text-end border-cell">
-                {{ totalSummary.persen_target_kumulatif?.toFixed(2) }}%
+            <tr v-if="isLastRow(item)" class="bg-grey-lighten-3 font-weight-bold">
+              <td colspan="5" class="text-end border-cell">
+                SUBTOTAL {{ namaBulan(item.bulan).toUpperCase() }} :
               </td>
 
               <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.realisasi_bulan_ini_thn_lalu) }}
+                {{ formatRupiah(totalsOf(item.bulan).qty_bulan_ini) }}
               </td>
-              <td class="text-end border-cell">{{ totalSummary.persen_thn_lalu?.toFixed(2) }}%</td>
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).nominal_bulan_ini) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).target_bulan_ini) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ totalsOf(item.bulan).persen_target_bulan_ini.toFixed(2) }}%
+              </td>
 
               <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.realisasi_akhir_tahun) }}
+                {{ formatRupiah(totalsOf(item.bulan).qty_bulan_lalu) }}
               </td>
               <td class="text-end border-cell">
-                {{ formatRupiah(totalSummary.target_akhir_tahun) }}
+                {{ formatRupiah(totalsOf(item.bulan).nominal_bulan_lalu) }}
               </td>
               <td class="text-end border-cell">
-                {{ totalSummary.persen_target_akhir_tahun?.toFixed(2) }}%
+                {{ totalsOf(item.bulan).persen_bulan_lalu.toFixed(2) }}%
+              </td>
+
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).realisasi_kumulatif) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).target_kumulatif) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ totalsOf(item.bulan).persen_target_kumulatif.toFixed(2) }}%
+              </td>
+
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).realisasi_bulan_ini_thn_lalu) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ totalsOf(item.bulan).persen_thn_lalu.toFixed(2) }}%
+              </td>
+
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).realisasi_akhir_tahun) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ formatRupiah(totalsOf(item.bulan).target_akhir_tahun) }}
+              </td>
+              <td class="text-end border-cell">
+                {{ totalsOf(item.bulan).persen_target_akhir_tahun.toFixed(2) }}%
               </td>
             </tr>
           </template>
@@ -916,13 +914,13 @@ watch(
         <v-alert type="info" variant="tonal" density="compact" class="mb-3">
           Periode: <b>{{ periodeText }}</b
           ><br />
-          Pilih store yang ikut diexport. Grand total mengikuti store yang dipilih.
+          Semua bulan dalam periode diexport dalam satu sheet. Pilih store yang ikut diexport.
         </v-alert>
 
         <v-checkbox
           :model-value="allCabangSelected"
           :indeterminate="someCabangSelected"
-          :label="`Pilih Semua (${selectedCabang.length}/${items.length})`"
+          :label="`Pilih Semua (${selectedCabang.length}/${cabangList.length})`"
           density="compact"
           hide-details
           class="font-weight-bold"
@@ -931,11 +929,11 @@ watch(
         <v-divider class="my-1" />
         <div class="export-list">
           <v-checkbox
-            v-for="item in items"
-            :key="item.kode_cabang"
+            v-for="cabang in cabangList"
+            :key="cabang.kode"
             v-model="selectedCabang"
-            :value="item.kode_cabang"
-            :label="`${item.kode_cabang} - ${item.nama_cabang}`"
+            :value="cabang.kode"
+            :label="`${cabang.kode} - ${cabang.nama}`"
             density="compact"
             hide-details
           />
@@ -1002,6 +1000,13 @@ watch(
   padding: 6px 12px !important;
 }
 
+/* Judul bulan di atas tiap blok */
+:deep(.month-band td) {
+  background-color: #e3f2fd;
+  color: #0d47a1;
+  letter-spacing: 0.5px;
+}
+
 /* Sticky header - agar header tetap terlihat saat scroll */
 :deep(.v-data-table) {
   max-height: calc(100vh - 250px);
@@ -1030,6 +1035,7 @@ watch(
   background-color: #f5f5f5;
 }
 
+/* Daftar store di dialog export */
 .export-list {
   max-height: 320px;
   overflow-y: auto;

@@ -263,6 +263,13 @@ const isKF1 = computed(() => authStore.user?.cabang === "KF1");
 const isB02 = computed(() => authStore.user?.cabang === "B02");
 const isAdmin = computed(() => authStore.user?.kode?.toLowerCase() === "admin");
 const isKbl = computed(() => authStore.user?.cabang === "KBL");
+// Akses sementara cabang K13 terima SJ lewat retail web (01-12-2026 s.d. 03-12-2026)
+const K13_TEMP_START = "2026-12-01";
+const K13_TEMP_END = "2026-12-03";
+const isK13Temporary = computed(() => {
+  const today = format(new Date(), "yyyy-MM-dd");
+  return authStore.user?.cabang === "K13" && today >= K13_TEMP_START && today <= K13_TEMP_END;
+});
 
 const terimaDisabledReason = computed(() => {
   if (!isSingleSelected.value) {
@@ -278,7 +285,7 @@ const terimaDisabledReason = computed(() => {
     return "";
   }
 
-  // SJ DC — hanya cabang tertentu atau admin
+  // SJ DC — hanya cabang tertentu atau admin (K13 sementara s.d. 03-12-2026)
   if (
     !isAdmin.value &&
     !isK01.value &&
@@ -287,7 +294,8 @@ const terimaDisabledReason = computed(() => {
     !isKdb.value &&
     !isKbl.value &&
     !isKF1.value &&
-    !isB02.value
+    !isB02.value &&
+    !isK13Temporary.value
   ) {
     return "Penerimaan SJ cabang selain K01, KPR, KON, KBL, Bazar & KF1 wajib melalui Aplikasi Kaosan Mobile.";
   }

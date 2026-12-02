@@ -4064,7 +4064,10 @@ watch(
                 <div class="banner-text">
                   <div class="banner-title">🎉 Hadiah Gratis Tersedia!</div>
                   <div class="banner-subtitle">
-                    <template v-if="freeGiftCampaign === 'B3G1'">
+                    <template v-if="freeGiftCampaign === 'KF1_PANT'">
+                      Belanja min Rp100.000 — customer berhak 1 Short Pant gratis
+                    </template>
+                    <template v-else-if="freeGiftCampaign === 'B3G1'">
                       Beli 3 pcs COMBED 24S — customer berhak 1 kaos COMBED 24S gratis (ukuran
                       terkecil yang dibeli)
                     </template>
@@ -4364,7 +4367,9 @@ watch(
             <div class="header-title">Scan Hadiah Gratis</div>
             <div class="header-subtitle">
               {{
-                freeGiftCampaign === "B3G1"
+                freeGiftCampaign === "KF1_PANT"
+                  ? "Kiddify — Free Short Pant Desember"
+                  : freeGiftCampaign === "B3G1"
                   ? "Anniversary 7 Tahun — Buy 3 Get 1"
                   : "Grand Opening K12"
               }}
@@ -4387,11 +4392,17 @@ watch(
             class="mb-5 free-gift-info-alert"
             icon="mdi-information"
           >
-            Silakan scan barcode barang <strong>COMBED 24S</strong> yang dipilih customer sebagai
-            hadiah gratis.
-            <template v-if="freeGiftCampaign === 'B3G1' && freeGiftRequiredSize">
-              Ukuran wajib <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
-              dibeli).
+            <template v-if="freeGiftCampaign === 'KF1_PANT'">
+              Silakan scan barcode <strong>Short Pant promo</strong> (3 pilihan warna) yang dipilih
+              customer sebagai hadiah gratis.
+            </template>
+            <template v-else>
+              Silakan scan barcode barang <strong>COMBED 24S</strong> yang dipilih customer sebagai
+              hadiah gratis.
+              <template v-if="freeGiftCampaign === 'B3G1' && freeGiftRequiredSize">
+                Ukuran wajib <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
+                dibeli).
+              </template>
             </template>
           </v-alert>
 
@@ -4414,7 +4425,11 @@ watch(
 
           <div class="scan-hint">
             <v-icon size="14" color="grey">mdi-information-outline</v-icon>
-            Barang selain COMBED 24S akan ditolak otomatis.
+            {{
+              freeGiftCampaign === "KF1_PANT"
+                ? "Hanya Short Pant promo yang diterima."
+                : "Barang selain COMBED 24S akan ditolak otomatis."
+            }}
           </div>
         </v-card-text>
       </v-card>

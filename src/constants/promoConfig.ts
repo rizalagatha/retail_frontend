@@ -204,6 +204,15 @@ export const PROMO_ANNIVERSARY_B3G1 = {
   minPaidQty: 3,
 } as const;
 
+// --- KIDDIFY (KF1): BELANJA 100K FREE SHORT PANT (1-31 Des 2026) ---
+// WAJIB disinkronkan manual dengan PROMO_KF1 di invoiceFormService.js
+export const PROMO_KF1_SHORTPANT = {
+  proNomor: "PRO-2026-024",
+  cabang: "KF1",
+  minBelanja: 100000,
+  giftKodes: ["2600045", "2600046", "2600047"],
+} as const;
+
 const B3G1_CABANG: readonly string[] = [
   "K01",
   "K02",
@@ -220,7 +229,7 @@ const B3G1_CABANG: readonly string[] = [
   "K13",
 ];
 
-export type FreeGiftCampaign = "K12" | "B3G1";
+export type FreeGiftCampaign = "K12" | "B3G1" | "KF1_PANT";
 
 export interface FreeGiftLine {
   kode?: string;
@@ -237,6 +246,12 @@ export const resolveFreeGiftCampaign = (
   cabang: string,
   activePromoNomors: string[]
 ): FreeGiftCampaign | null => {
+  if (
+    cabang === PROMO_KF1_SHORTPANT.cabang &&
+    activePromoNomors.includes(PROMO_KF1_SHORTPANT.proNomor)
+  ) {
+    return "KF1_PANT";
+  }
   if (B3G1_CABANG.includes(cabang) && activePromoNomors.includes(PROMO_ANNIVERSARY_B3G1.proNomor)) {
     return "B3G1";
   }
@@ -304,4 +319,49 @@ export const getB3g1Violation = (items: FreeGiftLine[]): string | null => {
   }
 
   return getB3g1DiscountViolation(items);
+};
+
+// --- Helper KF1: Free Short Pant ---
+const getKf1PaidItems = (items: FreeGiftLine[]): FreeGiftLine[] =>
+  items.filter((item) => !!item.kode && !item.isFreeGift && (item.jumlah || 0) > 0);
+
+export const calcKf1PaidSubtotal = (items: (FreeGiftLine & { harga?: number })[]): number =>
+  items.reduce((sum, item) => {
+    if (!item.kode || item.isFreeGift) return sum;
+    return sum + (item.harga || 0) * (item.jumlah || 0);
+  }, 0);
+
+export const isKf1GiftKode = (kode: string): boolean =>
+  (PROMO_KF1_SHORTPANT.giftKodes as readonly string[]).includes(String(kode || "").trim());
+
+// Tidak bisa digabung Maps Review 5% / Diskon Member: barang berbayar tidak boleh punya diskon
+export const getKf1DiscountViolation = (items: FreeGiftLine[]): string | null => {
+  const hasDiscount = getKf1PaidItems(items).some(
+    (item) => (item.diskonPersen || 0) > 0 || (item.diskonRp || 0) > 0
+  );
+  return hasDiscount
+    ? "Promo Free Short Pant tidak bisa digabung dengan Maps Review 5% atau Diskon Member. Hapus diskon pada barang yang dibeli."
+    : null;
+};
+
+export const getKf1Violation = (items: (FreeGiftLine & { harga?: number })[]): string | null => {
+  const gifts = items.filter((item) => item.isFreeGift);
+  if (gifts.length === 0) return null;
+
+  if (gifts.length > 1 || gifts.some((g) => (g.jumlah || 0) !== 1)) {
+    return "Promo Free Short Pant hanya boleh 1 pcs hadiah per invoice (tidak berlaku kelipatan).";
+  }
+
+  if (!isKf1GiftKode(gifts[0].kode || "")) {
+    return "Hadiah gratis harus Short Pant promo (kode 2600045 / 2600046 / 2600047).";
+  }
+
+  const subtotal = calcKf1PaidSubtotal(items);
+  if (subtotal < PROMO_KF1_SHORTPANT.minBelanja) {
+    return `Hadiah gratis tidak valid: total belanja Rp${subtotal.toLocaleString(
+      "id-ID"
+    )} (minimal Rp${PROMO_KF1_SHORTPANT.minBelanja.toLocaleString("id-ID")}).`;
+  }
+
+  return getKf1DiscountViolation(items);
 };

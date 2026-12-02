@@ -4,6 +4,7 @@ import api from "@/services/api";
 import {
   PROMO_GRAND_OPENING_K12,
   PROMO_ANNIVERSARY_B3G1,
+  PROMO_KF1_SHORTPANT,
   type FreeGiftCampaign,
   resolveFreeGiftCampaign,
   isEligibleFreeGiftItem,
@@ -14,6 +15,10 @@ import {
   isB3g1GiftSizeAllowed,
   getB3g1Violation,
   getB3g1DiscountViolation,
+  calcKf1PaidSubtotal,
+  isKf1GiftKode,
+  getKf1DiscountViolation,
+  getKf1Violation,
 } from "@/constants/promoConfig";
 
 interface FreeGiftItemLike {
@@ -88,6 +93,16 @@ export function useFreeGift<T extends FreeGiftItemLike>(
 
     if (items.value.some((i) => i.isFreeGift)) {
       freeGiftQuota.available = false;
+      return;
+    }
+
+    // --- Kiddify KF1: belanja min Rp100.000 free 1 Short Pant, tanpa kuota ---
+    if (campaign === "KF1_PANT") {
+      const subtotal = calcKf1PaidSubtotal(items.value as never);
+      const memenuhi = subtotal >= PROMO_KF1_SHORTPANT.minBelanja;
+      freeGiftQuota.available = memenuhi;
+      freeGiftQuota.sisaKuota = memenuhi ? 1 : 0;
+      freeGiftQuota.reason = memenuhi ? null : "BELUM_MEMENUHI_MINIMAL_BELANJA";
       return;
     }
 
@@ -169,40 +184,62 @@ export function useFreeGift<T extends FreeGiftItemLike>(
         nextTick(() => freeGiftScanInputRef.value?.select());
       };
 
-      if (!isEligibleFreeGiftItem(product)) {
-        reject(`${product.nama} bukan barang COMBED 24S. Scan barang lain untuk hadiah gratis.`);
-        return;
-      }
-
-      if (campaign === "B3G1") {
-        const discountMsg = getB3g1DiscountViolation(items.value as never);
+      if (campaign === "KF1_PANT") {
+        if (!isKf1GiftKode(product.kode)) {
+          reject(
+            `${product.nama} bukan Short Pant promo. Scan Short Pant kode 2600045 / 2600046 / 2600047.`
+          );
+          return;
+        }
+        const discountMsg = getKf1DiscountViolation(items.value as never);
         if (discountMsg) {
           reject(discountMsg);
           return;
         }
-        if (!isB3g1GiftSizeAllowed(product.ukuran, items.value as never)) {
+        if (!(product.stok > 0)) {
+          reject(`Stok ${product.nama} (${product.ukuran}) kosong. Pilih warna/ukuran lain.`);
+          return;
+        }
+      } else {
+        if (!isEligibleFreeGiftItem(product)) {
+          reject(`${product.nama} bukan barang COMBED 24S. Scan barang lain untuk hadiah gratis.`);
+          return;
+        }
+
+        if (campaign === "B3G1") {
+          const discountMsg = getB3g1DiscountViolation(items.value as never);
+          if (discountMsg) {
+            reject(discountMsg);
+            return;
+          }
+          if (!isB3g1GiftSizeAllowed(product.ukuran, items.value as never)) {
+            reject(
+              `Ukuran hadiah harus ${getB3g1SmallestSize(
+                items.value as never
+              )} (ukuran terkecil yang dibeli), bukan ${product.ukuran}.`
+            );
+            return;
+          }
+          if (!(product.stok > 0)) {
+            reject(`Stok ${product.nama} (${product.ukuran}) kosong. Pilih warna lain.`);
+            return;
+          }
+        } else if (!isFreeGiftSizeAllowed(product.ukuran, items.value as never)) {
           reject(
-            `Ukuran hadiah harus ${getB3g1SmallestSize(
-              items.value as never
-            )} (ukuran terkecil yang dibeli), bukan ${product.ukuran}.`
+            `Ukuran hadiah (${product.ukuran}) tidak boleh lebih besar dari ukuran produk yang dibeli.`
           );
           return;
         }
-        if (!(product.stok > 0)) {
-          reject(`Stok ${product.nama} (${product.ukuran}) kosong. Pilih warna lain.`);
-          return;
-        }
-      } else if (!isFreeGiftSizeAllowed(product.ukuran, items.value as never)) {
-        reject(
-          `Ukuran hadiah (${product.ukuran}) tidak boleh lebih besar dari ukuran produk yang dibeli.`
-        );
-        return;
       }
 
       options.addItemToList(options.buildItem(product));
 
       options.setProNomorFreeItem(
-        campaign === "B3G1" ? PROMO_ANNIVERSARY_B3G1.proNomor : PROMO_GRAND_OPENING_K12.proNomor
+        campaign === "KF1_PANT"
+          ? PROMO_KF1_SHORTPANT.proNomor
+          : campaign === "B3G1"
+          ? PROMO_ANNIVERSARY_B3G1.proNomor
+          : PROMO_GRAND_OPENING_K12.proNomor
       );
       freeGiftQuota.available = false;
       isFreeGiftScanDialogOpen.value = false;
@@ -225,14 +262,21 @@ export function useFreeGift<T extends FreeGiftItemLike>(
   // (qty dikurangi, ukuran terkecil berubah, diskon ditambah) harus diblok.
   const getFreeGiftViolation = (): string | null => {
     if (!items.value.some((i) => i.isFreeGift)) return null;
-    if (resolveCampaign() !== "B3G1") return null;
-    return getB3g1Violation(items.value as never);
+    const campaign = resolveCampaign();
+    if (campaign === "B3G1") return getB3g1Violation(items.value as never);
+    if (campaign === "KF1_PANT") return getKf1Violation(items.value as never);
+    return null;
   };
 
-  const getFreeGiftReminderText = (): string =>
-    freeGiftCampaign.value === "B3G1"
-      ? "⚠️ Customer berhak 1 kaos COMBED 24S gratis (Buy 3 Get 1), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?"
-      : `⚠️ Customer ini berhak dapat COMBED 24S gratis (Sisa kuota: ${freeGiftQuota.sisaKuota}), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?`;
+  const getFreeGiftReminderText = (): string => {
+    if (freeGiftCampaign.value === "KF1_PANT") {
+      return "⚠️ Customer berhak 1 Short Pant gratis (belanja min Rp100.000), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?";
+    }
+    if (freeGiftCampaign.value === "B3G1") {
+      return "⚠️ Customer berhak 1 kaos COMBED 24S gratis (Buy 3 Get 1), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?";
+    }
+    return `⚠️ Customer ini berhak dapat COMBED 24S gratis (Sisa kuota: ${freeGiftQuota.sisaKuota}), tapi belum di-scan. Lanjutkan tanpa memberikan hadiah?`;
+  };
 
   return {
     freeGiftQuota,

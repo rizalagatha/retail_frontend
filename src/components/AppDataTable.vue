@@ -89,6 +89,11 @@ watch(
     if (!props.server) page.value = 1;
   }
 );
+
+// Client-side: jaga page tetap valid saat jumlah data / ukuran halaman berubah
+watch(pageCount, (count) => {
+  if (!props.server && page.value > Math.max(count, 1)) page.value = 1;
+});
 </script>
 
 <template>
@@ -153,6 +158,9 @@ watch(
 
 <style scoped>
 .app-data-table-wrapper {
+  /* Aksen tema: #b71c1c. Untuk tabel tertentu, timpa lewat style="--adt-accent: R, G, B" */
+  --adt-accent: 183, 28, 28;
+  --v-theme-primary: var(--adt-accent);
   width: 100%;
 }
 

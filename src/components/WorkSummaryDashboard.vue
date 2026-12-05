@@ -111,12 +111,20 @@ interface SummaryCard {
   };
   pcsMinus?: number;
   preview?: StokMinusRow[];
+  kelompok?: KelompokRow[];
   formula?: CardFormula | null;
 }
 
 interface HarianPoint {
   tanggal: string;
   meter: number;
+}
+
+interface KelompokRow {
+  kode: string;
+  label: string;
+  jumlah: number;
+  percent: number;
 }
 
 interface DetailRow {
@@ -138,7 +146,7 @@ interface CardMeta {
   group: string;
   routeName?: string;
   wide?: boolean;
-  layout?: "stok" | "harian";
+  layout?: "stok" | "harian" | "kelompok";
   routeParam?: string;
 }
 
@@ -165,6 +173,18 @@ const CARD_GROUPS: { key: string; title: string }[] = [
 const CARD_META: Record<string, CardMeta> = {
   penawaran_belum_follow_up: { group: "penawaran", routeName: "Ubah Penawaran" },
   penawaran_closing: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_kelompok: {
+    group: "penawaran",
+    routeName: "Ubah Penawaran",
+    wide: true,
+    layout: "kelompok",
+  },
+  penawaran_close_HARGA: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_KEPASTIAN: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_DUPLIKAT: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_TRANSAKSI: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_KENDALA: { group: "penawaran", routeName: "Ubah Penawaran" },
+  penawaran_close_NONE: { group: "penawaran", routeName: "Ubah Penawaran" },
   pengajuan_harga_open: { group: "penawaran", routeName: "Ubah Pengajuan Harga" },
   sp_belum_invoice: { group: "pesanan", routeName: "SuratPesananEdit" },
   sp_belum_ready: { group: "pesanan", routeName: "SuratPesananEdit" },
@@ -404,6 +424,15 @@ const loadMoreDetail = async () => {
   } finally {
     detailLoadingMore.value = false;
   }
+};
+
+// Klik satu kelompok → buka detail daftar penawaran kelompok itu
+const openKelompok = (card: SummaryCard, row: KelompokRow) => {
+  openDetail({
+    ...card,
+    key: `penawaran_close_${row.kode}`,
+    title: `Close Penawaran: ${row.label}`,
+  });
 };
 
 const onIntersectDetail = (isIntersecting: boolean) => {
@@ -1069,6 +1098,43 @@ onUnmounted(() => {
                       </div>
                     </div>
                   </div>
+                </div>
+              </template>
+
+              <!-- Card lebar: sebaran alasan close penawaran per kelompok -->
+              <template v-else-if="cardLayout(card) === 'kelompok'">
+                <div class="ws-kel-body">
+                  <div class="ws-stok-summary">
+                    <div class="ws-card-metric">
+                      <span class="ws-card-number">{{
+                        Math.round(displayCurrent[card.key] ?? card.current)
+                      }}</span>
+                      <span class="ws-card-number-total">ditutup</span>
+                    </div>
+                    <div v-if="card.total !== null" class="ws-card-meta">
+                      dari {{ card.total }} penawaran bulan ini
+                    </div>
+                  </div>
+
+                  <ul class="ws-kel-list">
+                    <li v-for="k in card.kelompok" :key="k.kode">
+                      <button
+                        type="button"
+                        class="ws-kel-row"
+                        :disabled="k.jumlah === 0"
+                        @click="openKelompok(card, k)"
+                      >
+                        <span class="ws-kel-nama">{{ k.label }}</span>
+                        <span class="ws-kel-jml">
+                          {{ formatQty(k.jumlah) }}
+                          <small>{{ formatPercent(k.percent) }}</small>
+                        </span>
+                        <span class="ws-kel-track">
+                          <span class="ws-kel-fill" :style="{ '--w': k.percent + '%' }" />
+                        </span>
+                      </button>
+                    </li>
+                  </ul>
                 </div>
               </template>
 
@@ -2067,11 +2133,81 @@ onUnmounted(() => {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+/* ── Card lebar: sebaran alasan close ── */
+.ws-kel-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 150px 1fr;
+  gap: 18px;
+  min-height: 0;
+}
+.ws-kel-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* z-index 1 supaya tetap bisa diklik di atas area klik card (.ws-card-open::after) */
+.ws-kel-row {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--ws-ink);
+  cursor: pointer;
+}
+.ws-kel-row:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.ws-kel-row:focus-visible {
+  outline: 2px solid var(--ws-ink);
+  outline-offset: 2px;
+}
+.ws-kel-nama {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.ws-kel-jml {
+  font-size: 0.85rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ws-kel-jml small {
+  margin-left: 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ws-muted);
+}
+.ws-kel-track {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(var(--ws-ink-rgb), 0.09);
+}
+.ws-kel-fill {
+  display: block;
+  width: var(--w);
+  height: 100%;
+  background: rgba(var(--ws-ink-rgb), 0.5);
+  transition: width 0.8s var(--ws-ease);
+}
 @media (max-width: 600px) {
   .ws-stok-body {
     grid-template-columns: 1fr;
   }
   .ws-pet-body {
+    grid-template-columns: 1fr;
+  }
+  .ws-kel-body {
     grid-template-columns: 1fr;
   }
 }

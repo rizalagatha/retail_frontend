@@ -1341,15 +1341,6 @@ watch(stokKosongCabang, () => {
   fetchStokKosong();
 });
 
-watch(searchStokKosong, () => {
-  // Jika sedang diketik tapi kurang dari 3 huruf (kecuali jika dikosongkan/dihapus total)
-  if (searchStokKosong.value.length > 0 && searchStokKosong.value.length < 3) return;
-  clearTimeout(searchStokKosongTimeout);
-  searchStokKosongTimeout = setTimeout(() => {
-    fetchStokKosong();
-  }, 500);
-});
-
 const exportStokKosong = async () => {
   if (stokKosongList.value.length === 0) {
     toast.warning("Tidak ada data untuk diekspor.");
@@ -1583,6 +1574,12 @@ const fetchCabangOptions = async () => {
     toast.error(msg);
   }
 };
+
+const CABANG_EXCLUDE_STOK_KOSONG: string[] = ["KON", "KF1", "K04"];
+
+const cabangListStokKosong = computed(() =>
+  cabangList.value.filter((c) => !CABANG_EXCLUDE_STOK_KOSONG.includes(c.kode))
+);
 
 const fetchCashflowSummary = async (isBackground = false) => {
   // [PERBAIKAN] Blokir pemanggilan API jika user bukan dari KDC
@@ -2615,11 +2612,6 @@ const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel } = useSwipeN
   onSwipeLeft: () => router.push({ name: "WorkSummary" }),
 });
 
-// --- WATCHERS ---
-watch(stokKosongCabang, () => {
-  fetchStokKosong();
-});
-
 watch(searchStokKosong, () => {
   if (searchStokKosong.value.length < 3) return;
   clearTimeout(searchStokKosongTimeout);
@@ -2634,6 +2626,10 @@ watch(searchFastMoving, () => {
   searchFastMovingTimeout = setTimeout(() => {
     fetchStokKosongFastMoving();
   }, 500);
+});
+
+watch(fastMovingCabang, () => {
+  fetchStokKosongFastMoving();
 });
 
 watch(
@@ -4871,7 +4867,7 @@ onUnmounted(() => {
                         <div style="width: 160px">
                           <v-select
                             v-model="stokKosongCabang"
-                            :items="cabangList.filter((c) => c.kode !== 'KDC')"
+                            :items="cabangListStokKosong.filter((c) => c.kode !== 'KDC')"
                             item-title="nama"
                             item-value="kode"
                             density="compact"
@@ -5020,7 +5016,7 @@ onUnmounted(() => {
                         <div style="width: 160px">
                           <v-select
                             v-model="fastMovingCabang"
-                            :items="cabangList"
+                            :items="cabangListStokKosong"
                             item-title="nama"
                             item-value="kode"
                             density="compact"

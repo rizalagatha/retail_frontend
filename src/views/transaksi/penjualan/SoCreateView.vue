@@ -335,6 +335,17 @@ interface MemberData {
   referensi: string;
 }
 
+interface OpenDocItem {
+  nomor: string;
+  tanggal: string;
+  cabang: string;
+}
+
+interface OpenDocsResult {
+  penawaran: OpenDocItem[];
+  suratPesanan: OpenDocItem[];
+}
+
 const audioSuccess = new Audio("/audio/beep_success.mp3");
 const audioError = new Audio("/audio/beep_error.mp3");
 
@@ -1673,6 +1684,15 @@ const save = async () => {
     }
   }
 
+  // Reminder: customer masih punya penawaran / SO yang open (hanya SO baru, non-marketplace)
+  if (!isEditMode.value && !header.value.isMarketplace) {
+    const openDocs = await fetchOpenDocs();
+    if (openDocs && (openDocs.penawaran.length > 0 || openDocs.suratPesanan.length > 0)) {
+      const lanjut = await confirmOpenDocs(openDocs);
+      if (!lanjut) return;
+    }
+  }
+
   // --- 2. Injeksi Bonus Sticker (PROMO MARET) ---
   if (header.value.nomorPromo === "PRO-2026-001" && !isStickerBonusRejected.value) {
     await applyMarchBonusSticker(true);
@@ -1913,6 +1933,45 @@ const showConfirmation = (action: () => void, text: string) => {
   pendingAction.value = action;
   confirmText.value = text;
   isConfirmDialogVisible.value = true;
+};
+
+const openDocsDialog = reactive<{
+  show: boolean;
+  data: OpenDocsResult;
+  resolver: ((ok: boolean) => void) | null;
+}>({
+  show: false,
+  data: { penawaran: [], suratPesanan: [] },
+  resolver: null,
+});
+
+// Reminder saja: kalau gagal fetch, jangan blokir proses simpan
+const fetchOpenDocs = async (): Promise<OpenDocsResult | null> => {
+  const kode = header.value.customer?.kode;
+  if (!kode) return null;
+  try {
+    const response = await api.get<OpenDocsResult>(`/so-form/lookup/open-docs/${kode}`, {
+      params: { exclude: header.value.penawaran || undefined },
+    });
+    return response.data;
+  } catch (error) {
+    console.warn("Gagal cek transaksi open customer:", error);
+    return null;
+  }
+};
+
+const confirmOpenDocs = (data: OpenDocsResult): Promise<boolean> =>
+  new Promise<boolean>((resolve) => {
+    openDocsDialog.resolver?.(false); // klik ganda: promise sebelumnya jangan menggantung
+    openDocsDialog.data = data;
+    openDocsDialog.resolver = resolve;
+    openDocsDialog.show = true;
+  });
+
+const resolveOpenDocs = (ok: boolean) => {
+  openDocsDialog.show = false;
+  openDocsDialog.resolver?.(ok);
+  openDocsDialog.resolver = null;
 };
 
 const addNewRow = () => {
@@ -5003,6 +5062,52 @@ const stopAndOpenPriceProposal = (index: number) => {
           <v-spacer></v-spacer>
           <v-btn color="grey-darken-1" variant="text" @click="closeConfirmDialog">Tidak</v-btn>
           <v-btn color="primary" variant="tonal" @click="executePendingAction">Ya, Lanjutkan</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="openDocsDialog.show" max-width="520px" persistent>
+      <v-card>
+        <v-card-title class="text-h6 font-weight-bold">
+          Customer ini masih punya transaksi open
+        </v-card-title>
+        <v-card-text style="font-size: 11px">
+          <div v-if="openDocsDialog.data.penawaran.length > 0" class="mb-3">
+            <div class="font-weight-bold mb-1">
+              Penawaran masih OPEN ({{ openDocsDialog.data.penawaran.length }})
+            </div>
+            <div
+              v-for="d in openDocsDialog.data.penawaran"
+              :key="d.nomor"
+              class="d-flex justify-space-between"
+            >
+              <span>{{ d.nomor }}</span>
+              <span>{{ d.tanggal }} · {{ d.cabang }}</span>
+            </div>
+          </div>
+          <div v-if="openDocsDialog.data.suratPesanan.length > 0">
+            <div class="font-weight-bold mb-1">
+              Surat Pesanan belum selesai ({{ openDocsDialog.data.suratPesanan.length }})
+            </div>
+            <div
+              v-for="d in openDocsDialog.data.suratPesanan"
+              :key="d.nomor"
+              class="d-flex justify-space-between"
+            >
+              <span>{{ d.nomor }}</span>
+              <span>{{ d.tanggal }} · {{ d.cabang }}</span>
+            </div>
+          </div>
+          <div class="mt-3">Lanjutkan menyimpan Surat Pesanan baru?</div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn color="grey-darken-1" variant="text" @click="resolveOpenDocs(false)">
+            Kembali
+          </v-btn>
+          <v-btn color="primary" variant="tonal" @click="resolveOpenDocs(true)">
+            Tetap Simpan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

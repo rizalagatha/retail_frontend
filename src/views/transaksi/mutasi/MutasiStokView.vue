@@ -6,7 +6,8 @@ import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
 import { format, subDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
-import * as XLSX from "xlsx";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
 import AppDataTable from "@/components/AppDataTable.vue";
 import type { AxiosError } from "axios";
 
@@ -48,10 +49,12 @@ interface MasterItem {
   [key: string]: unknown;
 }
 
-// --- Interface Data Export (Strict Type) ---
-interface MutasiStokExportRow {
-  Tanggal?: string | Date;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris barang
+interface MutasiStokExportLine extends MutasiStokHeader {
+  Kode: string;
+  Nama: string;
+  Ukuran: string;
+  Qty: number;
 }
 
 interface Cabang {
@@ -153,18 +156,24 @@ const fetchCabangList = async () => {
   }
 };
 
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
   selected.value = [];
   expanded.value = [];
+  details.value = {};
   try {
     const response = await api.get<MutasiStokHeader[]>("/mutasi-stok", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
   } catch (error: unknown) {
+    if (seq !== fetchSeq) return;
     const msg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
     toast.error(msg || "Gagal mengambil data.");
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -223,9 +232,10 @@ const printData = () => {
 };
 
 // --- Helper Format Tanggal ---
-const formatDateIndo = (dateString: string | Date) => {
+const formatDateIndo = (dateString: string | Date | null | undefined) => {
   if (!dateString) return "";
   const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "long",
@@ -233,8 +243,17 @@ const formatDateIndo = (dateString: string | Date) => {
   }).format(date);
 };
 
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+
 // --- Fungsi Export Data ---
 const exportData = async (type: "header" | "detail") => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  const periode = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang : ${cabangLabel}`;
+
+  // === EXPORT HEADER (dari data yang tampil di halaman) ===
   if (type === "header") {
     if (masterData.value.length === 0) {
       toast.warning("Tidak ada data header untuk diekspor.");
@@ -242,78 +261,133 @@ const exportData = async (type: "header" | "detail") => {
     }
 
     try {
-      toast.info("Membuat file Excel Header...");
-      // Format Header Data
-      const formattedHeader = masterData.value.map((item: MutasiStokHeader) => ({
-        ...item,
-        Tanggal: item.Tanggal ? formatDateIndo(item.Tanggal) : "",
-      }));
-
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Mutasi Stok Header");
-      XLSX.writeFile(workbook, "Export_Mutasi_Stok_Header.xlsx");
-      toast.success("Header berhasil diekspor.");
-    } catch (err: unknown) {
-      const error = err as AxiosError<{ message?: string }>;
-      toast.error(error.response?.data?.message || "Gagal membuat file Excel.");
-    }
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
-
-      // [FIX] URL API HARUS SESUAI ROUTE BACKEND
-      // Jika route backend ada di mutasiStokFormRoutes.js, gunakan prefix yang sesuai
-      // Kemungkinan besar: '/mutasi-stok-form/export-details'
-      const response = await api.get<MutasiStokExportRow[]>("/mutasi-stok-form/export-details", {
-        params: filters,
-      });
-
-      if (response.data.length === 0) {
-        toast.warning("Tidak ada data detail untuk diekspor.");
-        return;
-      }
-
-      // Format Detail Data
-      const formattedDetail = response.data.map((row: MutasiStokExportRow) => ({
-        ...row,
-        Tanggal: row.Tanggal ? formatDateIndo(row.Tanggal) : "",
-      }));
-
-      // Setup Layout Excel
-      const title = "LAPORAN DETAIL MUTASI STOK";
-      const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
-        filters.endDate
-      )}`;
-      const tableHeaders = Object.keys(formattedDetail[0]);
-      const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
-      const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
-
-      const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      // Merge Judul
-      const merge = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
+      const columns: ExportColumn[] = [
+        { header: "Nomor", key: "nomor", width: 20 },
+        { header: "Tanggal", key: "tanggal", width: 18, align: "center" },
+        { header: "Jenis Mutasi", key: "jenis", width: 28 },
+        { header: "No. SO", key: "noSo", width: 20 },
+        { header: "Invoice", key: "invoice", width: 20 },
+        { header: "Kd Cus", key: "kdCus", width: 12, align: "center" },
+        { header: "Customer", key: "customer", width: 32 },
+        { header: "Alamat", key: "alamat", width: 40, wrap: true },
+        { header: "Kota", key: "kota", width: 18 },
+        { header: "Keterangan", key: "keterangan", width: 36, wrap: true },
+        { header: "User", key: "user", width: 12, align: "center" },
       ];
-      worksheet["!merges"] = merge;
 
-      // Auto Width
-      const colWidths = tableHeaders.map((header) => ({ wch: header.length + 5 }));
-      worksheet["!cols"] = colWidths;
+      const rows = masterData.value.map((item) => ({
+        nomor: item.Nomor,
+        tanggal: formatDateIndo(item.Tanggal),
+        jenis: item.Jenis,
+        noSo: txt(item.NoSO),
+        invoice: txt(item.Invoice),
+        kdCus: txt(item.KdCus),
+        customer: txt(item.Customer),
+        alamat: txt(item.Alamat),
+        kota: txt(item.Kota),
+        keterangan: txt(item.Keterangan),
+        user: txt(item.Usr),
+      }));
 
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Mutasi Stok Detail");
-      XLSX.writeFile(workbook, "Export_Mutasi_Stok_Detail.xlsx");
-      toast.success("Detail berhasil diekspor.");
-    } catch (error) {
-      // Error handling
-      let message = "Gagal mengekspor data detail.";
-      if (error instanceof Error) message = error.message;
-      // Handle Axios error structure if needed
-      toast.error(message);
+      await buildStyledWorkbook({
+        sheetName: "Mutasi Stok Header",
+        title: "LAPORAN MUTASI STOK",
+        subtitle: periode,
+        columns,
+        rows,
+        filename: `Export_Mutasi_Stok_Header_${filters.startDate}_${filters.endDate}.xlsx`,
+      });
+      toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+    } catch (err: unknown) {
+      console.error(err);
+      toast.error("Gagal membuat file Excel.");
     }
+    return;
+  }
+
+  // === EXPORT DETAIL (dari server, filter sama dengan halaman) ===
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
+
+  try {
+    const response = await api.get<MutasiStokExportLine[]>("/mutasi-stok/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+    const lines = response.data;
+
+    if (lines.length === 0) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
+      return;
+    }
+
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
+
+    const rows = lines.map((l) => {
+      const isFirst = l.Nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.Nomor;
+      }
+      groupIds.push(groupNo);
+
+      return {
+        nomor: isFirst ? l.Nomor : "",
+        tanggal: isFirst ? formatDateIndo(l.Tanggal) : "",
+        jenis: isFirst ? l.Jenis : "",
+        noSo: isFirst ? txt(l.NoSO) : "",
+        invoice: isFirst ? txt(l.Invoice) : "",
+        kdCus: isFirst ? txt(l.KdCus) : "",
+        customer: isFirst ? txt(l.Customer) : "",
+        alamat: isFirst ? txt(l.Alamat) : "",
+        kota: isFirst ? txt(l.Kota) : "",
+        keterangan: isFirst ? txt(l.Keterangan) : "",
+        user: isFirst ? txt(l.Usr) : "",
+        kode: l.Kode,
+        nama: txt(l.Nama),
+        ukuran: txt(l.Ukuran),
+        qty: Number(l.Qty ?? 0) || 0,
+      };
+    });
+
+    const columns: ExportColumn[] = [
+      { header: "Nomor", key: "nomor", width: 20 },
+      { header: "Tanggal", key: "tanggal", width: 18, align: "center" },
+      { header: "Jenis Mutasi", key: "jenis", width: 28 },
+      { header: "No. SO", key: "noSo", width: 20 },
+      { header: "Invoice", key: "invoice", width: 20 },
+      { header: "Kd Cus", key: "kdCus", width: 12, align: "center" },
+      { header: "Customer", key: "customer", width: 32 },
+      { header: "Alamat", key: "alamat", width: 40, wrap: true },
+      { header: "Kota", key: "kota", width: 18 },
+      { header: "Keterangan", key: "keterangan", width: 36, wrap: true },
+      { header: "User", key: "user", width: 12, align: "center" },
+      { header: "Kode Barang", key: "kode", width: 16 },
+      { header: "Nama Barang", key: "nama", width: 40 },
+      { header: "Ukuran", key: "ukuran", width: 10, align: "center" },
+      { header: "Qty", key: "qty", width: 10, numFmt: "#,##0", sum: true },
+    ];
+
+    await buildStyledWorkbook({
+      sheetName: "Mutasi Stok Detail",
+      title: "LAPORAN DETAIL MUTASI STOK",
+      subtitle: periode,
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_Mutasi_Stok_Detail_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message?: string }>;
+    toast.error(
+      error.response?.data?.message ||
+        (err instanceof Error ? err.message : "Gagal mengekspor data detail.")
+    );
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 

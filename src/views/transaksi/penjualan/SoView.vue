@@ -610,7 +610,8 @@ const trackOrder = () => {
 // };
 
 const exportHeaderData = async () => {
-  if (list.value.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
+  const rows = filteredList.value;
+  if (rows.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
   toast.info("Menyiapkan file export header...");
 
   try {
@@ -734,7 +735,7 @@ const exportHeaderData = async () => {
       }
     };
 
-    list.value.forEach((item) => {
+    rows.forEach((item) => {
       const rowBg = getRowBg(item);
 
       const values = cols.map((c) => {
@@ -794,7 +795,7 @@ const exportHeaderData = async () => {
     a.download = `Export_SO_Header_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("File Header berhasil diekspor.");
+    toast.success(`File Header berhasil diekspor (${rows.length} SO).`);
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data header.");
@@ -822,6 +823,7 @@ const soIdentityKeys = new Set([
 ]);
 
 const exportDetailData = async () => {
+  if (filteredList.value.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
   toast.info("Mengambil data detail dari server...");
   try {
     const response = await api.get<SoExportRow[]>("/so/export-details", {
@@ -829,7 +831,6 @@ const exportDetailData = async () => {
         startDate: filters.startDate,
         endDate: filters.endDate,
         cabang: filters.cabang,
-        status: filters.status,
       },
     });
 
@@ -856,7 +857,12 @@ const exportDetailData = async () => {
 
     // Ambil kolom dari data pertama
     type DetailRow = Record<string, string | number | null | undefined>;
-    const data: DetailRow[] = response.data as DetailRow[];
+    // Hanya SO yang tampil di tabel (sesuai filter tanggal, cabang, status, kolom, dan search)
+    const headerMap = new Map(filteredList.value.map((h) => [h.Nomor, h]));
+    const data: DetailRow[] = (response.data as DetailRow[]).filter((r) =>
+      headerMap.has(String(r["Nomor SO"] ?? ""))
+    );
+    if (data.length === 0) return toast.warning("Tidak ada data detail untuk diekspor.");
     const firstRow = data[0];
     const keys = Object.keys(firstRow);
 
@@ -977,8 +983,6 @@ const exportDetailData = async () => {
 
     // Cari key tanggal, nama, status
     const tglKey = keys.find((k) => k.toLowerCase() === "tanggal") ?? "";
-    const namaKey = keys.find((k) => k.toLowerCase().includes("nama")) ?? "";
-    const statusKey = keys.find((k) => k.toLowerCase() === "status") ?? "";
 
     let grandQty = 0;
     grouped.forEach((grp, nomor) => {
@@ -990,13 +994,14 @@ const exportDetailData = async () => {
           ? format(parseISO(tglVal), "dd/MM/yyyy")
           : String(tglVal ?? "-");
 
+      const header = headerMap.get(nomor);
       const row = sheet2.addRow([
         nomor,
         tglStr,
-        first[namaKey] ?? "",
+        header?.Nama ?? "",
         grp.rows.length,
         grp.totalQty,
-        first[statusKey] ?? "",
+        header?.Status ?? "",
       ]);
       row.eachCell({ includeEmpty: true }, (cell, i) => {
         cell.border = borderThin;
@@ -1031,7 +1036,7 @@ const exportDetailData = async () => {
     a.download = `Export_SO_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("File Detail berhasil diekspor (2 sheet).");
+    toast.success(`Export detail berhasil: ${grouped.size} SO, ${data.length} baris.`);
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data detail.");

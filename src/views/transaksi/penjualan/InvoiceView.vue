@@ -578,6 +578,32 @@ const handleRowClick = async (event: Event, { item }: { item: InvoiceHeader }) =
   }
 };
 
+interface FixedColumnLike {
+  key?: string;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: string | number;
+}
+
+// Style sticky untuk <th> kolom freeze pada slot #headers custom.
+// Offset diambil dari Vuetify (fixedOffset) supaya persis sama dengan sel body.
+const fixedHeaderStyle = (cols: FixedColumnLike[], key: string): Record<string, string> => {
+  const col = cols.find((c) => c.key === key);
+  if (!col?.fixed) return {};
+
+  let left = col.fixedOffset;
+  if (typeof left !== "number") {
+    // Fallback: jumlahkan lebar kolom freeze sebelumnya
+    left = 0;
+    for (const c of cols) {
+      if (c.key === key) break;
+      if (c.fixed) left += Number(c.width) || 0;
+    }
+  }
+
+  return { position: "sticky", left: `${left}px`, zIndex: "4" };
+};
+
 const onResizeStart = (e: MouseEvent, column: DataTableHeader) => {
   // Mencegah sorting saat mau resize
   e.preventDefault();
@@ -633,18 +659,10 @@ const fetchCabangList = async () => {
 // Gunakan timeout (debounce) agar tidak request setiap ketik 1 huruf
 let searchTimeout: ReturnType<typeof setTimeout>;
 
-watch(filterSearchValue, () => {
-  clearTimeout(searchTimeout);
+let fetchSeq = 0;
 
-  // Tunggu 800ms setelah user berhenti mengetik
-  searchTimeout = setTimeout(() => {
-    page.value = 1;
-    fetchMasterData();
-  }, 800);
-});
-
-// Update fetchMasterData agar mengirim columnFilters ke backend
 const fetchMasterData = async (options?: { page: number; itemsPerPage: number }) => {
+  const seq = ++fetchSeq;
   loading.value = true;
 
   if (options) {
@@ -653,31 +671,23 @@ const fetchMasterData = async (options?: { page: number; itemsPerPage: number })
   }
 
   try {
-    // Siapkan parameter filter kolom (JSON String)
-    // Backend akan memparsing ini
-    const columnFiltersJson = JSON.stringify(columnFilters.value);
-
     const response = await api.get("/invoices", {
       params: {
         ...filters,
         page: page.value,
         limit: itemsPerPage.value,
-
-        // 1. Global Search
         search: filterSearchValue.value,
-
-        // 2. [BARU] Custom Column Filters
-        columnFilters: columnFiltersJson,
+        columnFilters: JSON.stringify(columnFilters.value),
       },
     });
 
+    if (seq !== fetchSeq) return; // response lama, abaikan
+
     const { data, total } = response.data;
 
-    // Mapping Data...
     masterData.value = data.map((h: InvoiceHeader) => ({
       ...h,
       Nama: h.Customer || h.Nama,
-      // Gunakan Number() untuk memastikan tipe data aman untuk kalkulasi
       Nominal: Number(h.Nominal) || 0,
       TotalSebelumDiskon: Number(h.TotalSebelumDiskon) || 0,
       Piutang: Number(h.Piutang) || 0,
@@ -691,11 +701,11 @@ const fetchMasterData = async (options?: { page: number; itemsPerPage: number })
 
     totalItems.value = total;
   } catch (error: unknown) {
+    if (seq !== fetchSeq) return;
     const err = error as AxiosError<{ message?: string }>;
-
     toast.error(err.response?.data?.message || "Gagal mengambil data.");
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -1040,13 +1050,8 @@ const exportData = async (type: "header" | "detail") => {
       });
 
       // Data rows
-      formattedData.forEach((row) => {
-        // Warna baris berdasarkan status piutang
-        const sisaPiutang = Number(
-          data[formattedData.indexOf(row)]?.["Sisa Piutang"] ??
-            data[formattedData.indexOf(row)]?.["SisaPiutang"] ??
-            0
-        );
+      formattedData.forEach((row, idx) => {
+        const sisaPiutang = Number(data[idx]?.["Sisa Piutang"] ?? 0);
         const rowBg = sisaPiutang > 0 ? "FFFFEBEE" : undefined; // merah muda kalau ada sisa
 
         const values = keys.map((k) => row[k] ?? "");
@@ -1101,7 +1106,13 @@ const exportData = async (type: "header" | "detail") => {
       a.download = `Export_Invoice_Header_${filters.startDate}_${filters.endDate}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Header berhasil diekspor.");
+      if (data.length !== totalItems.value) {
+        toast.warning(
+          `Header diekspor ${data.length} invoice, sedangkan halaman menampilkan ${totalItems.value}. Muat ulang halaman lalu coba lagi.`
+        );
+      } else {
+        toast.success(`Header berhasil diekspor (${data.length} invoice).`);
+      }
 
       // ══════════════════════════════════════════════════════
       // EXPORT DETAIL
@@ -1315,7 +1326,7 @@ const exportData = async (type: "header" | "detail") => {
       a.download = `Export_Invoice_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Detail berhasil diekspor (2 sheet).");
+      toast.success(`Detail berhasil diekspor (${grouped.size} invoice, ${data.length} baris).`);
     }
   } catch (error) {
     console.error(error);
@@ -1511,7 +1522,6 @@ watch(
     saveStateToSession(); // Simpan setiap kali filter tanggal/cabang berubah
 
     if (!isMounted.value) return;
-    if (filterSearchValue.value) return;
 
     page.value = 1; // Reset halaman ke 1 saat filter berubah
     fetchMasterData();
@@ -1765,6 +1775,7 @@ onBeforeRouteLeave((to, from, next) => {
                     minWidth: (header.width || 100) + 'px',
                     maxWidth: (header.width || 100) + 'px',
                     boxSizing: 'border-box',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                 >
@@ -1782,6 +1793,7 @@ onBeforeRouteLeave((to, from, next) => {
                     minWidth: (header.width || 100) + 'px',
                     maxWidth: (header.width || 100) + 'px',
                     boxSizing: 'border-box',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -2445,22 +2457,6 @@ onBeforeRouteLeave((to, from, next) => {
   scrollbar-width: thin;
 }
 
-.desktop-table :deep(tr.row-sisa-piutang > td) {
-  background-color: rgba(var(--v-theme-error), 0.15) !important;
-}
-
-.desktop-table :deep(tr.row-sisa-piutang:hover > td) {
-  background-color: rgba(var(--v-theme-error), 0.25) !important;
-}
-
-.desktop-table :deep(tr.row-stok-minus > td) {
-  background-color: rgba(var(--v-theme-warning), 0.18) !important;
-}
-
-.desktop-table :deep(tr.row-stok-minus:hover > td) {
-  background-color: rgba(var(--v-theme-warning), 0.28) !important;
-}
-
 .harga-cell {
   display: flex;
   flex-direction: column;
@@ -2798,22 +2794,46 @@ onBeforeRouteLeave((to, from, next) => {
   background: transparent !important;
 }
 
-/* ══════════════ ROW STRIPE — selang-seling, tetap kalah dari warna semantik ══════════════ */
-.desktop-table :deep(tbody tr:nth-child(even)) {
-  background-color: rgba(183, 28, 28, 0.02);
+/* ══════════════ WARNA BARIS (stripe + status) ══════════════
+   Dipasang sebagai overlay (background-image), BUKAN background-color,
+   supaya sel kolom freeze (sticky) tetap solid dan isi kolom yang
+   di-scroll tidak tembus. */
+.desktop-table :deep(tbody tr:nth-child(even) > td) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.02), rgba(183, 28, 28, 0.02));
 }
 
-.desktop-table :deep(tbody tr:nth-child(even) td) {
-  background-color: rgba(183, 28, 28, 0.02);
+.desktop-table :deep(tbody tr.row-stok-minus > td) {
+  background-image: linear-gradient(
+    rgba(var(--v-theme-warning), 0.18),
+    rgba(var(--v-theme-warning), 0.18)
+  );
 }
 
-/* Baris dengan status semantik (sisa piutang/stok minus) tetap menang atas stripe */
-.desktop-table :deep(tr.row-sisa-piutang:nth-child(even) > td) {
-  background-color: rgba(var(--v-theme-error), 0.15) !important;
+.desktop-table :deep(tbody tr.row-stok-minus:hover > td) {
+  background-image: linear-gradient(
+    rgba(var(--v-theme-warning), 0.28),
+    rgba(var(--v-theme-warning), 0.28)
+  );
 }
 
-.desktop-table :deep(tr.row-stok-minus:nth-child(even) > td) {
-  background-color: rgba(var(--v-theme-warning), 0.18) !important;
+.desktop-table :deep(tbody tr.row-sisa-piutang > td) {
+  background-image: linear-gradient(
+    rgba(var(--v-theme-error), 0.15),
+    rgba(var(--v-theme-error), 0.15)
+  );
+}
+
+.desktop-table :deep(tbody tr.row-sisa-piutang:hover > td) {
+  background-image: linear-gradient(
+    rgba(var(--v-theme-error), 0.25),
+    rgba(var(--v-theme-error), 0.25)
+  );
+}
+
+/* Dasar solid untuk sel kolom freeze */
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
 }
 
 /* ══════════════ ROW HOVER — jaga warna semantik tetap dominan ══════════════ */

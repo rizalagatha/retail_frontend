@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from "vue";
-import { useRouter, useRoute } from "vue-router";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { useRouter, useRoute, onBeforeRouteLeave } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import { format, parseISO } from "date-fns";
 import { useToast } from "vue-toastification";
@@ -9,6 +9,8 @@ import type { AxiosError } from "axios";
 import api from "@/services/api";
 import { formatRupiah } from "@/utils/formatRupiah";
 import axios from "axios";
+import InvoiceSearchModal from "@/components/lookup/InvoiceSearchModal.vue";
+import MutasiKirimSearchModal from "@/components/lookup/MutasiKirimSearchModal.vue";
 
 const router = useRouter();
 const route = useRoute();
@@ -16,7 +18,6 @@ const toast = useToast();
 const authStore = useAuthStore();
 const MENU_ID = "58";
 
-// [PERUBAHAN 1] Interface untuk file yang bisa menampung banyak data
 interface PettyCashFile {
   fileRaw: File | null;
   fileName: string;
@@ -24,23 +25,35 @@ interface PettyCashFile {
   isPdf: boolean;
 }
 
+type RefJenis = "INVOICE" | "MUTASI_KIRIM";
+
 interface PettyCashItem {
   id: number;
   tanggal: string;
-  pcv: number | string;
   keterangan: string;
   no_transaksi: string;
+  ref_jenis: RefJenis | null;
+  ref_nomor: string;
   kategori: string;
   nominal: number;
-  files: PettyCashFile[]; // [PERUBAHAN 2] Array of files
+  files: PettyCashFile[];
+  showErr: boolean; // error baris baru ditampilkan setelah user mencoba menyimpan
+}
+
+interface RowErrors {
+  keterangan?: string;
+  resi?: string;
+  ref?: string;
+  nominal?: string;
 }
 
 interface RawDetail {
   pcd_tanggal: string;
-  pcd_pcv: number | string;
   pcd_keterangan: string;
   pcd_no_transaksi?: string;
   no_transaksi?: string; // alias dari backend
+  pcd_ref_jenis?: string | null;
+  pcd_ref_nomor?: string | null;
   pcd_kategori: string;
   pcd_nominal: number;
   pcd_file?: string;
@@ -61,6 +74,7 @@ const dialogConfirm = reactive({
   title: "",
   text: "",
   onConfirm: () => {},
+  onCancel: () => {},
 });
 
 const kategoriOptions = [
@@ -115,11 +129,16 @@ const header = reactive({
   cabang: authStore.user?.cabang || "",
   keterangan: "",
   modal: 0,
-  terpakai: 0,
-  saldo: 0,
 });
 
 const items = ref<PettyCashItem[]>([]);
+const tableWrapper = ref<HTMLElement | null>(null);
+
+// Total dan saldo diturunkan langsung dari baris, selalu sinkron saat mengetik
+const totalTerpakai = computed(() =>
+  items.value.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
+);
+const saldoSisa = computed(() => Number(header.modal) - totalTerpakai.value);
 
 const canInsert = computed(() => authStore.can(MENU_ID, "insert"));
 const canEdit = computed(() => authStore.can(MENU_ID, "edit"));
@@ -128,17 +147,55 @@ const pageTitle = computed(() =>
   isEditMode.value ? "Ubah Laporan Petty Cash" : "Buat Laporan Petty Cash"
 );
 
-const showConfirmation = (title: string, text: string, onConfirm: () => void) => {
+// --- Dirty check: bandingkan isi form sekarang dengan kondisi saat dimuat/terakhir disimpan ---
+const savedSnapshot = ref("");
+const allowLeave = ref(false); // true setelah simpan berhasil, supaya guard tidak menahan redirect
+
+const buildSnapshot = (): string =>
+  JSON.stringify({
+    tanggal: header.tanggal,
+    keterangan: header.keterangan,
+    items: items.value.map((i) => ({
+      t: i.tanggal,
+      k: i.keterangan,
+      n: i.no_transaksi,
+      rj: i.ref_jenis,
+      rn: i.ref_nomor,
+      c: i.kategori,
+      v: i.nominal,
+      f: i.files.map((f) => (f.fileRaw ? `${f.fileRaw.name}:${f.fileRaw.size}` : f.fileName)),
+    })),
+  });
+
+const markClean = () => {
+  savedSnapshot.value = buildSnapshot();
+};
+
+const isDirty = computed(
+  () => savedSnapshot.value !== "" && savedSnapshot.value !== buildSnapshot()
+);
+
+const showConfirmation = (
+  title: string,
+  text: string,
+  onConfirm: () => void,
+  onCancel: () => void = () => {}
+) => {
   dialogConfirm.title = title;
   dialogConfirm.text = text;
   dialogConfirm.onConfirm = onConfirm;
+  dialogConfirm.onCancel = onCancel;
   dialogConfirm.show = true;
 };
 
-const calculateTotals = () => {
-  const total = items.value.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0);
-  header.terpakai = total;
-  header.saldo = Number(header.modal) - total;
+const acceptConfirm = () => {
+  dialogConfirm.show = false;
+  dialogConfirm.onConfirm();
+};
+
+const cancelConfirm = () => {
+  dialogConfirm.show = false;
+  dialogConfirm.onCancel();
 };
 
 const fetchCurrentSaldo = async () => {
@@ -159,49 +216,149 @@ const addNewRow = () => {
   items.value.push({
     id: Date.now() + Math.random(),
     tanggal: format(new Date(), "yyyy-MM-dd"),
-    pcv: "",
     keterangan: "",
     no_transaksi: "",
+    ref_jenis: null,
+    ref_nomor: "",
     kategori: "",
     nominal: 0,
-    files: [], // [PERUBAHAN 3] Kosongkan array saat nambah baris
+    files: [],
+    showErr: false,
   });
 };
 
+// Object URL hanya dibuat untuk file baru (fileRaw ada); file lama dari server tidak perlu di-revoke
+const revokePreview = (f: PettyCashFile) => {
+  if (f.fileRaw) URL.revokeObjectURL(f.previewUrl);
+};
+
 const removeRow = (id: number) => {
+  items.value.find((i) => i.id === id)?.files.forEach(revokePreview);
   items.value = items.value.filter((item) => item.id !== id);
-  calculateTotals();
   if (items.value.length === 0) addNewRow();
 };
 
-// [PERUBAHAN 4] Fungsi Handle Multiple File
-const handleFileChange = (event: Event, item: PettyCashItem) => {
-  const target = event.target as HTMLInputElement;
-  if (!target.files) return;
+// --- Input nominal terformat (1.000.000), nilai tersimpan tetap angka ---
+const formatNominal = (value: number) => value.toLocaleString("id-ID");
 
-  for (let i = 0; i < target.files.length; i++) {
-    const file = target.files[i];
+const onNominalInput = (event: Event, item: PettyCashItem) => {
+  const el = event.target as HTMLInputElement;
+  const caret = el.selectionStart ?? el.value.length;
+  const digitsBeforeCaret = el.value.slice(0, caret).replace(/\D/g, "").length;
 
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error(`Ukuran file ${file.name} maksimal 2MB!`);
-      continue;
-    }
+  // Hanya angka, buang nol di depan, batasi 12 digit
+  const digits = el.value
+    .replace(/\D/g, "")
+    .replace(/^0+(?=\d)/, "")
+    .slice(0, 12);
+  item.nominal = digits ? Number(digits) : 0;
 
-    item.files.push({
-      fileRaw: file,
-      fileName: "",
-      previewUrl: URL.createObjectURL(file),
-      isPdf: file.type === "application/pdf",
-    });
+  const formatted = digits ? Number(digits).toLocaleString("id-ID") : "";
+  el.value = formatted;
+
+  // Kembalikan posisi kursor setelah titik pemisah ditambahkan/dihapus
+  let pos = 0;
+  let seen = 0;
+  while (pos < formatted.length && seen < digitsBeforeCaret) {
+    if (/\d/.test(formatted[pos])) seen++;
+    pos++;
   }
-
-  // Reset input agar bisa pilih foto lain/yang sama
-  target.value = "";
+  el.setSelectionRange(pos, pos);
 };
 
-// [PERUBAHAN 5] Fungsi Hapus 1 Foto dalam baris
+// --- Alur keyboard: Enter di Nominal pindah ke baris berikutnya / menambah baris baru ---
+const focusKeterangan = async (rowIndex: number) => {
+  await nextTick();
+  const rows = tableWrapper.value?.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]");
+  rows?.[rowIndex]?.querySelector<HTMLInputElement>("[data-field='ket']")?.focus();
+};
+
+const onNominalEnter = (index: number) => {
+  const isLast = index === items.value.length - 1;
+  if (!isLast) {
+    void focusKeterangan(index + 1);
+    return;
+  }
+  // Jangan menumpuk baris kosong: baris terakhir harus sudah punya nominal
+  if (!(Number(items.value[index].nominal) > 0)) return;
+  addNewRow();
+  void focusKeterangan(index + 1);
+};
+
+// --- Upload nota: foto dikompres di browser sebelum dicek batas ukuran ---
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_SIDE = 1600;
+
+const processingCount = ref(0);
+const isProcessingFiles = computed(() => processingCount.value > 0);
+
+// Perkecil sisi terpanjang ke 1600px dan simpan sebagai JPEG. Jika gagal atau hasilnya
+// tidak lebih kecil (mis. HEIC yang tidak bisa didecode browser), pakai file asli.
+const compressImage = async (file: File): Promise<File> => {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  try {
+    const bitmap = await createImageBitmap(file); // orientasi EXIF ikut diterapkan browser
+    const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return file;
+    }
+    ctx.fillStyle = "#ffffff"; // PNG transparan jangan jadi hitam saat jadi JPEG
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.8)
+    );
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+};
+
+const handleFileChange = async (event: Event, item: PettyCashItem) => {
+  const target = event.target as HTMLInputElement;
+  const selected = Array.from(target.files ?? []);
+  target.value = ""; // reset agar bisa memilih file yang sama lagi
+  if (selected.length === 0) return;
+
+  processingCount.value++;
+  try {
+    for (const original of selected) {
+      const isImage = original.type.startsWith("image/");
+      if (!isImage && original.type !== "application/pdf") {
+        toast.error(`${original.name}: hanya foto atau PDF yang diperbolehkan.`);
+        continue;
+      }
+
+      const file = await compressImage(original);
+      if (file.size > MAX_FILE_BYTES) {
+        const mb = (file.size / 1024 / 1024).toFixed(1);
+        toast.error(`${original.name} berukuran ${mb} MB. Maksimal 2 MB.`);
+        continue;
+      }
+
+      item.files.push({
+        fileRaw: file,
+        fileName: "",
+        previewUrl: URL.createObjectURL(file),
+        isPdf: file.type === "application/pdf",
+      });
+    }
+  } finally {
+    processingCount.value--;
+  }
+};
+
 const removeFile = (item: PettyCashItem, fileIndex: number) => {
-  item.files.splice(fileIndex, 1);
+  const [removed] = item.files.splice(fileIndex, 1);
+  if (removed) revokePreview(removed);
 };
 
 const showPreview = (fileData: PettyCashFile) => {
@@ -215,23 +372,92 @@ const showPreview = (fileData: PettyCashFile) => {
   }
 };
 
-const validateData = () => {
+// --- Referensi pengiriman (invoice / mutasi kirim) ---
+const isPengiriman = (item: PettyCashItem) => item.kategori.toUpperCase().includes("PENGIRIMAN");
+
+const refLabel = (item: PettyCashItem) => {
+  if (!item.ref_jenis || !item.ref_nomor) return "";
+  const jenis = item.ref_jenis === "INVOICE" ? "Invoice" : "Mutasi Kirim";
+  return `${jenis}: ${item.ref_nomor}`;
+};
+
+const clearRef = (item: PettyCashItem) => {
+  item.ref_jenis = null;
+  item.ref_nomor = "";
+};
+
+// Lookup referensi: baris yang sedang diisi disimpan di lookupTarget
+const lookupTarget = ref<PettyCashItem | null>(null);
+const showInvoiceLookup = ref(false);
+const showMutasiLookup = ref(false);
+
+const openInvoiceLookup = (item: PettyCashItem) => {
+  lookupTarget.value = item;
+  showInvoiceLookup.value = true;
+};
+
+const openMutasiLookup = (item: PettyCashItem) => {
+  lookupTarget.value = item;
+  showMutasiLookup.value = true;
+};
+
+const closeLookup = () => {
+  showInvoiceLookup.value = false;
+  showMutasiLookup.value = false;
+  lookupTarget.value = null;
+};
+
+const onInvoiceSelected = (inv: { Nomor: string }) => {
+  const target = lookupTarget.value;
+  if (!target) return;
+  target.ref_jenis = "INVOICE";
+  target.ref_nomor = inv.Nomor;
+};
+
+const onMutasiSelected = (mutasi: { nomor: string }) => {
+  const target = lookupTarget.value;
+  if (!target) return;
+  target.ref_jenis = "MUTASI_KIRIM";
+  target.ref_nomor = mutasi.nomor;
+};
+
+// --- Validasi per baris (ditampilkan inline di sel yang salah) ---
+const getRowErrors = (item: PettyCashItem): RowErrors => {
+  const errors: RowErrors = {};
+  if (!(item.keterangan || "").trim()) errors.keterangan = "Keterangan wajib diisi";
+  if (!(Number(item.nominal) > 0)) errors.nominal = "Nominal harus lebih dari 0";
+  if (isPengiriman(item)) {
+    if (!(item.no_transaksi || "").trim()) errors.resi = "No Transaksi / Resi wajib diisi";
+    if (!item.ref_jenis || !item.ref_nomor) errors.ref = "Pilih invoice atau mutasi kirim";
+  }
+  return errors;
+};
+
+// Error hanya tampil untuk baris yang sudah "dicoba simpan", lalu ikut live saat diperbaiki
+const rowErrs = computed<RowErrors[]>(() =>
+  items.value.map((item) => (item.showErr ? getRowErrors(item) : {}))
+);
+
+const focusFirstError = async () => {
+  await nextTick();
+  const el = tableWrapper.value?.querySelector<HTMLElement>(".cell-error");
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.focus({ preventScroll: true });
+};
+
+const validateData = (): string | null => {
   if (header.modal <= 0) return "Modal PC harus lebih dari 0.";
   if (items.value.length === 0) return "Minimal harus ada 1 transaksi pengeluaran.";
 
-  for (let i = 0; i < items.value.length; i++) {
-    const item = items.value[i];
-    if (!item.keterangan) return `Keterangan pada baris ${i + 1} harus diisi.`;
-    if (item.nominal <= 0) return `Nominal pada baris ${i + 1} tidak boleh 0.`;
-
-    if (item.kategori && item.kategori.toUpperCase().includes("PENGIRIMAN")) {
-      if (!item.no_transaksi || item.no_transaksi.trim() === "") {
-        return `Nomor Transaksi / Resi wajib diisi untuk kategori Pengiriman pada baris ${i + 1}.`;
-      }
-    }
+  const jumlahBermasalah = items.value.filter(
+    (item) => Object.keys(getRowErrors(item)).length > 0
+  ).length;
+  if (jumlahBermasalah > 0) {
+    return `${jumlahBermasalah} baris belum lengkap. Periksa isian yang bertanda merah.`;
   }
 
-  if (header.saldo < 0) return "Saldo PC tidak boleh minus! Total pengeluaran melebihi Modal.";
+  if (saldoSisa.value < 0) return "Saldo PC tidak boleh minus! Total pengeluaran melebihi Modal.";
   return null;
 };
 
@@ -278,9 +504,15 @@ const handleSaveRequest = () => {
     }
   }
 
+  // Tampilkan error di semua baris yang ada
+  items.value.forEach((item) => {
+    item.showErr = true;
+  });
+
   const errorMsg = validateData();
   if (errorMsg) {
     toast.warning(errorMsg);
+    void focusFirstError();
     return;
   }
   showConfirmation(
@@ -290,12 +522,12 @@ const handleSaveRequest = () => {
   );
 };
 
-// [PERUBAHAN 6] Logic Execute Save untuk Multiple Files
 const executeSave = async () => {
   isSaving.value = true;
   try {
     const formData = new FormData();
-    formData.append("header", JSON.stringify({ ...header }));
+    // Server menghitung ulang total dari detail; terpakai tetap dikirim demi kompatibilitas
+    formData.append("header", JSON.stringify({ ...header, terpakai: totalTerpakai.value }));
 
     const payloadDetails = items.value.map((item, index) => {
       const existingFiles: string[] = [];
@@ -317,6 +549,8 @@ const executeSave = async () => {
         pcv: index + 1,
         keterangan: item.keterangan,
         no_transaksi: item.no_transaksi,
+        refJenis: isPengiriman(item) ? item.ref_jenis : null,
+        refNomor: isPengiriman(item) ? item.ref_nomor : null,
         kategori: item.kategori,
         nominal: item.nominal,
         existingFiles, // Kirim list file lama ke backend
@@ -331,6 +565,7 @@ const executeSave = async () => {
     });
 
     toast.success(response.data.message);
+    allowLeave.value = true; // simpan sudah berhasil, guard tidak perlu menahan redirect
     router.push("/transaksi/internal/petty-cash");
   } catch (err: unknown) {
     const error = err as AxiosError<{ message: string }>;
@@ -340,17 +575,31 @@ const executeSave = async () => {
   }
 };
 
+// Konfirmasi keluar ditangani guard di bawah, jadi tombol Batal cukup kembali
 const handleTutup = () => {
-  const hasData = items.value.some((i) => i.keterangan || i.nominal > 0);
-  if (hasData || isEditMode.value) {
+  router.back();
+};
+
+const confirmLeave = (): Promise<boolean> =>
+  new Promise((resolve) => {
     showConfirmation(
       "Batalkan Perubahan?",
       "Ada data yang belum disimpan. Yakin ingin keluar dari halaman ini?",
-      () => router.back()
+      () => resolve(true),
+      () => resolve(false)
     );
-  } else {
-    router.back();
-  }
+  });
+
+// Berlaku untuk semua cara keluar: tombol Batal, klik menu, tombol back browser
+onBeforeRouteLeave(async () => {
+  if (allowLeave.value || !isDirty.value) return true;
+  return await confirmLeave();
+});
+
+// Refresh atau tutup tab
+const onBeforeUnload = (e: BeforeUnloadEvent) => {
+  if (allowLeave.value || !isDirty.value) return;
+  e.preventDefault();
 };
 
 const getApiBaseUrl = () => {
@@ -358,7 +607,7 @@ const getApiBaseUrl = () => {
   return apiUrl.replace(/\/$/, "");
 };
 
-// [PERUBAHAN 7] Load Data dari format String Koma (NOTA-1.jpg,NOTA-2.pdf)
+// Load Data dari format String Koma (NOTA-1.jpg,NOTA-2.pdf)
 const loadData = async (nomor: string) => {
   isLoading.value = true;
   try {
@@ -396,40 +645,50 @@ const loadData = async (nomor: string) => {
       return {
         id: Math.random(),
         tanggal: format(parseISO(d.pcd_tanggal), "yyyy-MM-dd"),
-        pcv: d.pcd_pcv,
         keterangan: d.pcd_keterangan,
         no_transaksi: d.pcd_no_transaksi || d.no_transaksi || "",
+        ref_jenis:
+          d.pcd_ref_jenis === "INVOICE" || d.pcd_ref_jenis === "MUTASI_KIRIM"
+            ? d.pcd_ref_jenis
+            : null,
+        ref_nomor: d.pcd_ref_nomor || "",
         kategori: d.pcd_kategori,
         nominal: d.pcd_nominal,
         files: mappedFiles,
+        showErr: false,
       };
     });
-
-    calculateTotals();
+    markClean();
   } catch (error: unknown) {
     let msg = "Gagal memuat data laporan.";
     if (axios.isAxiosError(error)) {
       msg = error.response?.data?.message || msg;
     }
     toast.error(msg);
+    allowLeave.value = true;
     router.push("/transaksi/internal/petty-cash");
   } finally {
     isLoading.value = false;
   }
 };
 
-watch(() => header.modal, calculateTotals);
-
 onMounted(async () => {
+  window.addEventListener("beforeunload", onBeforeUnload);
+
   if (route.params.nomor) {
     await loadData(route.params.nomor as string);
   } else {
-    // [PERBAIKAN] Tarik saldo mutasi sebelum menampilkan form
+    // Tarik saldo mutasi sebelum menampilkan form
     await fetchCurrentSaldo();
     addNewRow();
-    calculateTotals();
+    markClean();
     isLoading.value = false;
   }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", onBeforeUnload);
+  items.value.forEach((item) => item.files.forEach(revokePreview));
 });
 </script>
 
@@ -438,20 +697,27 @@ onMounted(async () => {
     <template #header-actions>
       <v-btn
         v-if="canSave"
-        color="primary"
         size="small"
+        class="btn-primary-red"
+        variant="flat"
         prepend-icon="mdi-content-save"
         :loading="isSaving"
+        :disabled="isProcessingFiles"
         @click="handleSaveRequest"
         >Simpan</v-btn
       >
-      <v-btn size="small" prepend-icon="mdi-close" variant="tonal" @click="handleTutup"
+      <v-btn
+        size="small"
+        variant="tonal"
+        class="btn-header-action"
+        prepend-icon="mdi-close"
+        @click="handleTutup"
         >Batal / Tutup</v-btn
       >
     </template>
 
     <div v-if="isLoading" class="d-flex justify-center align-center h-100">
-      <v-progress-circular indeterminate color="primary"></v-progress-circular>
+      <v-progress-circular indeterminate color="#b71c1c"></v-progress-circular>
     </div>
 
     <div v-else class="form-grid-container">
@@ -492,64 +758,52 @@ onMounted(async () => {
             placeholder="Cth: Reimbursement Oktober..."
           />
         </div>
-        <div
-          class="desktop-form-section"
-          style="background-color: #f8f9fa; border: 2px solid #e0e0e0"
-        >
+
+        <div class="desktop-form-section modal-box">
           <div class="d-flex justify-space-between align-center mb-3">
-            <span class="text-caption font-weight-bold text-grey-darken-1">MODAL PETTY CASH</span>
+            <span class="box-label">MODAL PETTY CASH</span>
             <span class="font-weight-bold" title="Saldo berjalan otomatis dari sistem">
               {{ formatRupiah(header.modal) }}
             </span>
           </div>
 
           <div class="d-flex justify-space-between align-center mb-3">
-            <span class="text-caption font-weight-bold text-grey-darken-1">TOTAL TERPAKAI (-)</span>
-            <span class="font-weight-bold text-error">{{ formatRupiah(header.terpakai) }}</span>
+            <span class="box-label">TOTAL TERPAKAI (-)</span>
+            <span class="font-weight-bold text-error">{{ formatRupiah(totalTerpakai) }}</span>
           </div>
 
           <v-divider class="mb-3"></v-divider>
 
-          <div
-            class="d-flex justify-space-between align-center rounded"
-            :class="header.saldo < 0 ? 'bg-red-lighten-4' : 'bg-blue-lighten-5'"
-            style="padding: 10px"
-          >
-            <span class="text-subtitle-2 font-weight-black">SALDO (SISA)</span>
-            <span
-              class="text-subtitle-1 font-weight-black"
-              :class="header.saldo < 0 ? 'text-red-darken-4' : 'text-success'"
-            >
-              {{ formatRupiah(header.saldo) }}
-            </span>
+          <div class="saldo-row" :class="saldoSisa < 0 ? 'saldo-minus' : 'saldo-ok'">
+            <span class="saldo-label">SALDO (SISA)</span>
+            <span class="saldo-value">{{ formatRupiah(saldoSisa) }}</span>
           </div>
         </div>
       </div>
 
       <div class="right-column">
         <div class="table-container">
-          <div class="pa-2 bg-blue-lighten-5 border-b d-flex align-center">
+          <div class="table-toolbar">
             <v-btn
               size="small"
               color="primary"
-              variant="elevated"
+              variant="flat"
+              class="text-none"
               prepend-icon="mdi-plus"
               @click="addNewRow"
             >
               Tambah Baris Nota
             </v-btn>
+            <span class="toolbar-hint">Enter di kolom Nominal menambah baris baru</span>
             <v-spacer></v-spacer>
-            <span class="text-caption font-weight-bold text-primary">
-              Total Baris: {{ items.length }}
-            </span>
+            <span class="toolbar-count">Total Baris: {{ items.length }}</span>
           </div>
-          <div class="table-wrapper">
+          <div ref="tableWrapper" class="table-wrapper">
             <table class="w-100 petty-table desktop-table">
               <thead>
                 <tr>
                   <th width="40" class="text-center">NO</th>
                   <th width="110">TANGGAL</th>
-                  <th width="50" class="text-center">PCV</th>
                   <th>DESCRIPTION</th>
                   <th width="240">
                     <div class="d-flex align-center gap-1">
@@ -560,114 +814,191 @@ onMounted(async () => {
                         variant="text"
                         color="white"
                         title="Lihat Ketentuan Biaya"
+                        aria-label="Lihat ketentuan biaya"
                         @click="dialogBantuan = true"
                       />
                     </div>
                   </th>
-                  <th width="120" class="text-right">NOMINAL (Rp)</th>
+                  <th width="130" class="text-right">NOMINAL (Rp)</th>
                   <th width="200">UPLOAD NOTA</th>
                   <th width="40" class="text-center">ACT</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(item, index) in items" :key="item.id">
-                  <td class="text-center bg-grey-lighten-4">{{ index + 1 }}</td>
-                  <td>
-                    <input type="date" v-model="item.tanggal" class="compact-input w-100" />
-                  </td>
-                  <td class="text-center font-weight-bold text-grey-darken-1 bg-grey-lighten-4">
-                    {{ index + 1 }}
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      v-model="item.keterangan"
-                      class="compact-input w-100"
-                      placeholder="Ket. pengeluaran..."
-                    />
-                    <div v-if="item.kategori && item.kategori.includes('PENGIRIMAN')" class="mt-1">
+                <template v-for="(item, index) in items" :key="item.id">
+                  <tr :data-row="index" :class="{ 'has-sub': isPengiriman(item) }">
+                    <td class="text-center bg-grey-lighten-4">{{ index + 1 }}</td>
+                    <td>
+                      <input type="date" v-model="item.tanggal" class="compact-input w-100" />
+                    </td>
+                    <td>
                       <input
                         type="text"
-                        v-model="item.no_transaksi"
-                        class="compact-input w-100 no-resi-input"
-                        placeholder="No Transaksi / Resi (Wajib)"
+                        v-model="item.keterangan"
+                        data-field="ket"
+                        class="compact-input w-100"
+                        :class="{ 'cell-error': !!rowErrs[index].keterangan }"
+                        placeholder="Ket. pengeluaran..."
+                        aria-label="Keterangan pengeluaran"
                       />
-                    </div>
-                  </td>
-                  <td>
-                    <select
-                      v-model="item.kategori"
-                      class="compact-input w-100 select-style"
-                      title="Pilih Kategori"
-                    >
-                      <option v-for="kat in kategoriOptions" :key="kat" :value="kat">
-                        {{ kat }}
-                      </option>
-                    </select>
-                  </td>
-                  <td>
-                    <input
-                      type="number"
-                      v-model.number="item.nominal"
-                      class="compact-input w-100 text-right font-weight-bold text-error"
-                      @blur="calculateTotals"
-                    />
-                  </td>
-
-                  <td class="py-1">
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/*,.pdf"
-                      class="file-input w-100 mb-1"
-                      @change="handleFileChange($event, item)"
-                    />
-
-                    <div v-if="item.files.length > 0" class="d-flex flex-wrap gap-1 mt-1">
-                      <div
-                        v-for="(f, fIdx) in item.files"
-                        :key="fIdx"
-                        class="d-flex align-center bg-grey-lighten-3 rounded px-1 border"
-                        style="font-size: 10px; max-width: 100%"
-                      >
-                        <v-btn
-                          icon
-                          size="x-small"
-                          variant="text"
-                          color="info"
-                          class="mr-1"
-                          style="width: 20px; height: 20px"
-                          @click="showPreview(f)"
-                        >
-                          <v-icon size="x-small">{{
-                            f.isPdf ? "mdi-file-pdf-box" : "mdi-image"
-                          }}</v-icon>
-                        </v-btn>
-                        <span class="text-truncate" style="max-width: 45px">N-{{ fIdx + 1 }}</span>
-                        <v-btn
-                          icon
-                          size="x-small"
-                          variant="text"
-                          color="error"
-                          style="width: 20px; height: 20px"
-                          @click="removeFile(item, fIdx)"
-                        >
-                          <v-icon size="x-small">mdi-close</v-icon>
-                        </v-btn>
+                      <div v-if="rowErrs[index].keterangan" class="cell-msg">
+                        {{ rowErrs[index].keterangan }}
                       </div>
-                    </div>
-                  </td>
+                    </td>
+                    <td>
+                      <select
+                        v-model="item.kategori"
+                        class="compact-input w-100 select-style"
+                        title="Pilih Kategori"
+                        aria-label="Kategori biaya"
+                      >
+                        <option v-for="kat in kategoriOptions" :key="kat" :value="kat">
+                          {{ kat }}
+                        </option>
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        inputmode="numeric"
+                        :value="item.nominal ? formatNominal(item.nominal) : ''"
+                        class="compact-input w-100 text-right font-weight-bold text-error"
+                        :class="{ 'cell-error': !!rowErrs[index].nominal }"
+                        placeholder="0"
+                        aria-label="Nominal"
+                        @input="onNominalInput($event, item)"
+                        @keydown.enter.prevent="onNominalEnter(index)"
+                      />
+                      <div v-if="rowErrs[index].nominal" class="cell-msg text-right">
+                        {{ rowErrs[index].nominal }}
+                      </div>
+                    </td>
 
-                  <td class="text-center">
-                    <v-btn
-                      icon="mdi-delete"
-                      size="x-small"
-                      variant="text"
-                      color="error"
-                      @click="removeRow(item.id)"
-                    ></v-btn>
-                  </td>
-                </tr>
+                    <td class="py-1">
+                      <div class="nota-cell">
+                        <label class="upload-btn">
+                          <v-icon size="14">mdi-paperclip</v-icon>
+                          <span>{{ item.files.length ? "Tambah" : "Lampirkan nota" }}</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/*,.pdf"
+                            class="sr-only"
+                            aria-label="Lampirkan file nota"
+                            @change="handleFileChange($event, item)"
+                          />
+                        </label>
+
+                        <div v-for="(f, fIdx) in item.files" :key="f.previewUrl" class="nota-chip">
+                          <button
+                            type="button"
+                            class="nota-thumb"
+                            :title="`Lihat nota ${fIdx + 1}`"
+                            :aria-label="`Lihat nota ${fIdx + 1}`"
+                            @click="showPreview(f)"
+                          >
+                            <v-icon v-if="f.isPdf" size="16" color="error">mdi-file-pdf-box</v-icon>
+                            <img v-else :src="f.previewUrl" alt="" />
+                          </button>
+                          <button
+                            type="button"
+                            class="nota-x"
+                            :title="`Hapus nota ${fIdx + 1}`"
+                            :aria-label="`Hapus nota ${fIdx + 1}`"
+                            @click="removeFile(item, fIdx)"
+                          >
+                            <v-icon size="10">mdi-close</v-icon>
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td class="text-center">
+                      <v-btn
+                        icon="mdi-delete"
+                        size="x-small"
+                        variant="text"
+                        color="error"
+                        aria-label="Hapus baris"
+                        @click="removeRow(item.id)"
+                      ></v-btn>
+                    </td>
+                  </tr>
+
+                  <!-- Baris lanjutan khusus kategori pengiriman: resi + referensi -->
+                  <tr v-if="isPengiriman(item)" class="sub-row">
+                    <td class="sub-gutter"></td>
+                    <td colspan="6">
+                      <div class="sub-grid">
+                        <div>
+                          <label class="sub-label" :for="`resi-${index}`"
+                            >No transaksi / resi</label
+                          >
+                          <input
+                            :id="`resi-${index}`"
+                            type="text"
+                            v-model="item.no_transaksi"
+                            class="compact-input w-100"
+                            :class="{ 'cell-error': !!rowErrs[index].resi }"
+                            placeholder="Nomor resi atau transaksi"
+                          />
+                          <div v-if="rowErrs[index].resi" class="cell-msg">
+                            {{ rowErrs[index].resi }}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label class="sub-label" :for="`ref-${index}`"
+                            >Referensi invoice / mutasi kirim</label
+                          >
+                          <div class="ref-row">
+                            <input
+                              :id="`ref-${index}`"
+                              type="text"
+                              :value="refLabel(item)"
+                              class="compact-input ref-input"
+                              :class="{
+                                'ref-empty': !item.ref_nomor,
+                                'cell-error': !!rowErrs[index].ref,
+                              }"
+                              placeholder="Belum dipilih"
+                              readonly
+                            />
+                            <v-btn
+                              size="x-small"
+                              variant="tonal"
+                              color="primary"
+                              class="text-none"
+                              @click="openInvoiceLookup(item)"
+                              >Invoice</v-btn
+                            >
+                            <v-btn
+                              size="x-small"
+                              variant="tonal"
+                              color="primary"
+                              class="text-none"
+                              @click="openMutasiLookup(item)"
+                              >Mutasi</v-btn
+                            >
+                            <v-btn
+                              v-if="item.ref_nomor"
+                              icon="mdi-close"
+                              size="x-small"
+                              variant="text"
+                              color="error"
+                              title="Hapus referensi"
+                              aria-label="Hapus referensi"
+                              @click="clearRef(item)"
+                            />
+                          </div>
+                          <div v-if="rowErrs[index].ref" class="cell-msg">
+                            {{ rowErrs[index].ref }}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
               </tbody>
             </table>
           </div>
@@ -675,24 +1006,24 @@ onMounted(async () => {
       </div>
     </div>
 
-    <v-dialog v-model="dialogConfirm.show" max-width="450px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold py-3 bg-grey-lighten-4">
-          <v-icon start color="primary">mdi-help-circle</v-icon> {{ dialogConfirm.title }}
-        </v-card-title>
-        <v-card-text class="pa-5 text-body-1">{{ dialogConfirm.text }}</v-card-text>
+    <v-dialog v-model="dialogConfirm.show" max-width="420px" persistent>
+      <v-card class="dlg-red">
+        <div class="dlg-head">
+          <span>
+            <v-icon size="18" class="me-2">mdi-help-circle-outline</v-icon>{{ dialogConfirm.title }}
+          </span>
+        </div>
+        <v-card-text class="pa-5 dlg-text">{{ dialogConfirm.text }}</v-card-text>
         <v-divider></v-divider>
         <v-card-actions class="pa-3">
           <v-spacer></v-spacer>
-          <v-btn variant="text" @click="dialogConfirm.show = false">Batal</v-btn>
+          <v-btn variant="text" size="small" class="text-none" @click="cancelConfirm">Batal</v-btn>
           <v-btn
             color="primary"
             variant="flat"
-            class="px-6"
-            @click="
-              dialogConfirm.onConfirm();
-              dialogConfirm.show = false;
-            "
+            size="small"
+            class="px-6 text-none"
+            @click="acceptConfirm"
             >Ya, Lanjutkan</v-btn
           >
         </v-card-actions>
@@ -700,13 +1031,9 @@ onMounted(async () => {
     </v-dialog>
 
     <v-dialog v-model="dialogPreview" max-width="850px">
-      <v-card class="rounded-lg">
-        <v-card-title
-          class="bg-grey-darken-3 text-white text-subtitle-1 font-weight-bold d-flex justify-space-between align-center py-2 px-4"
-        >
-          <div class="d-flex align-center">
-            <v-icon size="small" class="me-2">mdi-image-search</v-icon> Preview Nota
-          </div>
+      <v-card class="dlg-red">
+        <div class="dlg-head">
+          <span><v-icon size="18" class="me-2">mdi-image-search</v-icon>Preview Nota</span>
           <v-btn
             icon="mdi-close"
             variant="text"
@@ -714,7 +1041,7 @@ onMounted(async () => {
             size="small"
             @click="dialogPreview = false"
           ></v-btn>
-        </v-card-title>
+        </div>
         <v-card-text
           class="pa-4 bg-grey-lighten-3 text-center d-flex justify-center align-center"
           style="min-height: 400px"
@@ -737,11 +1064,9 @@ onMounted(async () => {
     </v-dialog>
 
     <v-dialog v-model="dialogBantuan" max-width="900px" scrollable>
-      <v-card>
-        <v-card-title
-          class="bg-primary text-white text-subtitle-1 font-weight-bold d-flex justify-space-between align-center py-2 px-4"
-        >
-          JENIS BIAYA DAN KETENTUAN PETTY CASH STORE
+      <v-card class="dlg-red">
+        <div class="dlg-head">
+          <span>JENIS BIAYA DAN KETENTUAN PETTY CASH STORE</span>
           <v-btn
             icon="mdi-close"
             variant="text"
@@ -749,14 +1074,14 @@ onMounted(async () => {
             size="small"
             @click="dialogBantuan = false"
           ></v-btn>
-        </v-card-title>
+        </div>
         <v-card-text class="pa-0">
           <table class="w-100 help-table">
             <thead>
               <tr>
-                <th width="50" class="text-center bg-orange-lighten-1">NO.</th>
-                <th width="250" class="bg-orange-lighten-1">JENIS BIAYA</th>
-                <th class="bg-orange-lighten-1">KETERANGAN BIAYA</th>
+                <th width="50" class="text-center">NO.</th>
+                <th width="250">JENIS BIAYA</th>
+                <th>KETERANGAN BIAYA</th>
               </tr>
             </thead>
             <tbody>
@@ -768,17 +1093,40 @@ onMounted(async () => {
             </tbody>
           </table>
         </v-card-text>
-        <v-card-actions class="pa-3 bg-grey-lighten-4">
+        <v-card-actions class="pa-3 dlg-foot">
           <v-spacer></v-spacer>
-          <v-btn color="primary" variant="elevated" @click="dialogBantuan = false">Tutup</v-btn>
+          <v-btn
+            color="primary"
+            variant="flat"
+            size="small"
+            class="text-none"
+            @click="dialogBantuan = false"
+            >Tutup</v-btn
+          >
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <InvoiceSearchModal
+      v-if="showInvoiceLookup"
+      source="petty-cash"
+      @close="closeLookup"
+      @invoice-selected="onInvoiceSelected"
+    />
+    <MutasiKirimSearchModal
+      v-if="showMutasiLookup"
+      @close="closeLookup"
+      @mutasi-selected="onMutasiSelected"
+    />
   </PageLayout>
 </template>
 
 <style scoped>
 .form-grid-container {
+  /* Tema merah lokal: elemen primary di dalam form ikut merah */
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+
   display: grid;
   grid-template-columns: 320px 1fr;
   gap: 16px;
@@ -799,6 +1147,9 @@ onMounted(async () => {
   flex-direction: column;
   gap: 10px;
 }
+.header-section {
+  border-top: 3px solid #b71c1c;
+}
 .right-column {
   display: flex;
   flex-direction: column;
@@ -814,6 +1165,44 @@ onMounted(async () => {
 :deep(textarea) {
   font-size: 11px !important;
 }
+
+/* Kartu modal & saldo */
+.modal-box {
+  background-color: rgba(183, 28, 28, 0.03);
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.box-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.6);
+}
+.saldo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px;
+  border-radius: 6px;
+}
+.saldo-label {
+  font-size: 11px;
+  font-weight: 800;
+}
+.saldo-value {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+/* Saldo normal sengaja hijau: merah dipakai untuk tema, jadi minus harus tetap menonjol */
+.saldo-ok {
+  background-color: rgba(46, 125, 50, 0.08);
+  color: #2e7d32;
+}
+.saldo-minus {
+  background-color: #b71c1c;
+  color: #ffffff;
+}
+
+/* Tabel */
 .table-container {
   flex-grow: 1;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -822,6 +1211,23 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   background-color: white;
+}
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.18);
+}
+.toolbar-hint {
+  font-size: 10px;
+  color: rgba(0, 0, 0, 0.55);
+}
+.toolbar-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b71c1c;
 }
 .table-wrapper {
   overflow-y: auto;
@@ -837,14 +1243,14 @@ onMounted(async () => {
   z-index: 10;
 }
 .desktop-table thead tr th {
-  background-color: #0d47a1 !important;
+  background-color: #b71c1c !important;
   color: #ffffff !important;
   font-weight: bold !important;
   text-transform: uppercase;
   height: 36px !important;
   padding: 6px;
   text-align: left;
-  border-bottom: 2px solid #1976d2;
+  border-bottom: 2px solid #8e0000;
   border-right: 1px solid rgba(255, 255, 255, 0.2);
   white-space: nowrap;
 }
@@ -855,9 +1261,42 @@ onMounted(async () => {
   vertical-align: middle;
   height: 32px;
 }
-.border-top {
-  border-top: 1px solid rgba(0, 0, 0, 0.12);
+.petty-table tbody tr:hover {
+  background-color: rgba(183, 28, 28, 0.04);
 }
+
+/* Baris lanjutan kategori pengiriman: menyatu dengan baris di atasnya */
+.petty-table tr.has-sub td {
+  border-bottom: none;
+}
+.sub-row td {
+  padding: 2px 8px 8px;
+  background-color: rgba(183, 28, 28, 0.04);
+  border-bottom: 1px solid #e0e0e0;
+}
+.sub-row td.sub-gutter {
+  padding: 0;
+}
+.sub-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(300px, 2fr);
+  gap: 12px;
+  align-items: start;
+}
+.sub-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.6);
+}
+/* Di baris lanjutan, input diberi tepi dan latar putih agar terbaca sebagai kolom isian */
+.sub-row .compact-input:not(:focus) {
+  border-color: #e0e0e0;
+  background-color: #ffffff;
+}
+
+/* Input */
 .compact-input {
   border: 1px solid transparent;
   padding: 4px 6px;
@@ -873,81 +1312,175 @@ onMounted(async () => {
   background-color: #fafafa;
 }
 .compact-input:focus {
-  border-color: #1976d2;
+  border-color: #b71c1c;
   background-color: #fff;
-  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.1);
+  box-shadow: 0 0 0 2px rgba(183, 28, 28, 0.12);
 }
 .select-style {
   appearance: menulist;
   cursor: pointer;
 }
-.file-input {
-  font-size: 11px !important;
-  max-width: 140px;
+
+/* Upload nota */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
-.file-input::file-selector-button {
-  background-color: #f5f5f5;
-  border: 1px solid #ccc;
+.nota-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.upload-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px dashed rgba(183, 28, 28, 0.5);
   border-radius: 4px;
-  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b71c1c;
   cursor: pointer;
-  font-size: 10px;
 }
-.summary-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 16px;
-  flex: none;
+.upload-btn:hover {
+  background-color: rgba(183, 28, 28, 0.06);
 }
-.summary-box {
+.upload-btn:focus-within {
+  outline: 2px solid rgba(183, 28, 28, 0.4);
+  outline-offset: 1px;
+}
+.nota-chip {
+  position: relative;
+  width: 28px;
+  height: 28px;
+}
+.nota-thumb {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  background: white;
-  padding: 8px 16px;
-  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid #e0e0e0;
-  min-width: 180px;
+  border-radius: 4px;
+  background-color: #fafafa;
+  cursor: pointer;
 }
-.summary-box .label {
-  font-size: 11px !important;
-  color: #757575;
-  text-transform: uppercase;
+.nota-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
-.summary-box .value {
-  font-size: 14px !important;
+.nota-x {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: #b71c1c;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+/* Referensi invoice / mutasi kirim: merah putus-putus = belum diisi, hijau = sudah */
+.ref-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ref-row :deep(.v-btn) {
+  font-size: 11px;
+}
+.ref-input {
+  flex: 1;
+  min-width: 0;
+  background-color: rgba(46, 125, 50, 0.06);
+  border: 1px solid rgba(46, 125, 50, 0.5) !important;
+}
+.ref-empty {
+  background-color: rgba(183, 28, 28, 0.08);
+  border: 1px dashed #b71c1c !important;
+}
+
+/* Error validasi inline (harus di bawah .ref-*, agar menang urutan) */
+.cell-error {
+  border: 1px solid #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.1) !important;
+}
+.cell-msg {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #b71c1c;
+}
+
+/* Dialog */
+.dlg-red {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+
+  font-size: 11px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.dlg-red :deep(.v-btn) {
+  font-size: 11px;
+}
+.dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 16px;
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%);
+  color: #ffffff;
+  font-size: 13px;
   font-weight: 700;
-  margin-top: 4px;
 }
-.summary-input {
-  text-align: right;
-  font-size: 14px !important;
-  font-weight: 700;
-  border: 1px solid #e0e0e0 !important;
-  margin-top: 4px;
-  height: 26px;
+.dlg-text {
+  font-size: 11px;
+  line-height: 1.5;
 }
-.total-box {
-  background-color: #f1f8ff;
-  border-color: #1976d2;
+.dlg-foot {
+  background-color: rgba(183, 28, 28, 0.03);
+  border-top: 1px solid rgba(183, 28, 28, 0.15);
 }
 .help-table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 11px;
 }
 .help-table th,
 .help-table td {
   border: 1px solid #e0e0e0;
   padding: 10px;
 }
+.help-table thead th {
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: left;
+}
+.help-table thead th.text-center {
+  text-align: center;
+}
 .help-table tbody tr:nth-child(even) {
-  background-color: #f9f9f9;
-}
-.no-resi-input {
-  background-color: #e3f2fd !important;
-  border: 1px dashed #64b5f6 !important;
-}
-.no-resi-input:focus {
-  border-color: #1976d2 !important;
+  background-color: rgba(183, 28, 28, 0.03);
 }
 </style>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch } from "vue";
+import { ref, reactive, onMounted, computed, watch, type CSSProperties } from "vue";
 import { useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
 import { format, subDays, parseISO, isSameDay } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
-import * as XLSX from "xlsx";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
 import AppDataTable from "@/components/AppDataTable.vue";
 import { formatRupiah } from "@/utils/formatRupiah";
 import axios from "axios";
@@ -40,23 +41,11 @@ interface FskDetail {
   [key: string]: unknown;
 }
 
-// Interface Data Header dari API
-interface FskExportHeader {
-  Nomor: string;
-  TglSetor?: string | Date;
-  TglVerifikasi?: string | Date;
-  DibuatOleh?: string;
-  DiverifikasiOleh?: string;
-  Closing?: string;
-  [key: string]: unknown;
-}
-
-// Interface Data Detail dari API
-interface FskExportDetail {
-  "Nomor FSK": string;
-  "Tanggal Setor"?: string | Date;
-  "Tanggal Verifikasi"?: string | Date;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris setoran
+interface FskExportLine extends FskMaster {
+  Jenis: string | null;
+  NominalSetor: number | null;
+  NominalVerifikasi: number | null;
 }
 
 interface CabangOption {
@@ -156,6 +145,33 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
+// --- Sticky header untuk kolom freeze (header kustom tidak menempel otomatis) ---
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
+
 // --- Logic Selected Row ---
 const handleRowClick = (_event: Event, { item }: { item: FskMaster }) => {
   selected.value = [item];
@@ -171,24 +187,27 @@ const fetchCabangList = async () => {
   }
 };
 
+// Pesan error dari server (message), fallback bila tidak ada
+const apiMessage = (error: unknown, fallback: string): string =>
+  (axios.isAxiosError<{ message?: string }>(error) && error.response?.data?.message) || fallback;
+
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
   selected.value = [];
   expanded.value = [];
+  details.value = {}; // cache detail lama tidak boleh ikut (mis. setelah diverifikasi)
   try {
-    const response = await api.get("/fsk", { params: filters });
+    const response = await api.get<FskMaster[]>("/fsk", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
   } catch (error: unknown) {
-    if (error instanceof Error) {
-      toast.error(error.message || "Gagal mengambil data.");
-    } else if (typeof error === "object" && error !== null && "response" in error) {
-      const axiosError = error as { response?: { data?: { message?: string } } };
-      toast.error(axiosError.response?.data?.message || "Gagal mengambil data.");
-    } else {
-      toast.error("Gagal mengambil data.");
-    }
+    if (seq !== fetchSeq) return;
+    toast.error(apiMessage(error, "Gagal mengambil data."));
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -198,18 +217,16 @@ const loadDetails = async (newlyExpandedItems: FskMaster[]) => {
   );
   if (!itemToLoad) return;
 
-  loadingDetails.value.add(itemToLoad.Nomor);
+  const seq = fetchSeq;
+  const nomor = itemToLoad.Nomor;
+  loadingDetails.value.add(nomor);
   try {
-    const response = await api.get<FskDetail[]>(`/fsk/details/${itemToLoad.Nomor}`);
-    details.value[itemToLoad.Nomor] = response.data;
+    const response = await api.get<FskDetail[]>(`/fsk/details/${nomor}`);
+    if (seq === fetchSeq) details.value[nomor] = response.data; // abaikan jika data sudah dimuat ulang
   } catch (error: unknown) {
-    if (error instanceof Error) {
-      toast.error(error.message || `Gagal memuat detail untuk ${itemToLoad.Nomor}`);
-    } else {
-      toast.error(`Gagal memuat detail untuk ${itemToLoad.Nomor}`);
-    }
+    toast.error(apiMessage(error, `Gagal memuat detail untuk ${nomor}`));
   } finally {
-    loadingDetails.value.delete(itemToLoad.Nomor);
+    loadingDetails.value.delete(nomor);
   }
 };
 
@@ -250,7 +267,21 @@ const printData = () => {
   window.open(url, "_blank");
 };
 
-// Helper Format Tanggal
+// --- Fungsi Export Data ---
+type CellValue = string | number;
+
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const numVal = (v: unknown): number => Number(v ?? 0) || 0;
+
+const fmtDate = (v: unknown): string => {
+  if (!v) return "";
+  try {
+    return format(parseISO(String(v)), "dd/MM/yyyy");
+  } catch {
+    return "";
+  }
+};
+
 const formatDateIndo = (dateString: string | Date | null | undefined) => {
   if (!dateString) return "";
   const date = new Date(dateString);
@@ -262,118 +293,152 @@ const formatDateIndo = (dateString: string | Date | null | undefined) => {
   }).format(date);
 };
 
-// Helper Auto Width (wscols)
-const getAutoColumnWidth = (data: Record<string, unknown>[]) => {
-  if (data.length === 0) return [];
-  return Object.keys(data[0]).map((key) => ({
-    // Lebar minimal 15, atau menyesuaikan panjang judul kolom
-    wch: Math.max(key.length + 5, 15),
-  }));
+// Pengganti teks merah di halaman (baris belum diverifikasi)
+const statusLabel = (item: FskMaster): string => (item.Verified ? "" : "Belum Diverifikasi");
+
+interface HeaderColDef {
+  col: ExportColumn;
+  value: (item: FskMaster) => CellValue;
+}
+
+const HEADER_COLS: HeaderColDef[] = [
+  { col: { header: "Nomor", key: "Nomor", width: 22 }, value: (i) => txt(i.Nomor) },
+  {
+    col: { header: "Tgl Setor", key: "TglSetor", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglSetor),
+  },
+  {
+    col: { header: "Tgl Verifikasi", key: "TglVerifikasi", width: 14, align: "center" },
+    value: (i) => fmtDate(i.TglVerifikasi),
+  },
+  {
+    col: { header: "Dibuat Oleh", key: "Created", width: 16, align: "center" },
+    value: (i) => txt(i.Created),
+  },
+  {
+    col: { header: "Diverifikasi Oleh", key: "Verified", width: 18, align: "center" },
+    value: (i) => txt(i.Verified),
+  },
+  {
+    col: { header: "Closing", key: "Closing", width: 10, align: "center" },
+    value: (i) => (i.Closing === "Y" ? "YA" : ""),
+  },
+  {
+    col: { header: "Status", key: "Status", width: 20, align: "center" },
+    value: (i) => statusLabel(i),
+  },
+];
+
+// Kolom header yang ikut di export detail (ditulis sekali per dokumen)
+const DETAIL_HEADER_KEYS = ["Nomor", "TglSetor", "TglVerifikasi", "Created", "Verified", "Status"];
+
+const buildSubtitle = (): string => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  return `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang : ${cabangLabel}`;
 };
 
-// --- 2. Fungsi Export Data ---
-const exportData = async (type: "header" | "detail") => {
-  // === EXPORT HEADER (Dari Server) ===
-  if (type === "header") {
-    try {
-      toast.info("Mengambil data header dari server...");
+const exportHeaderData = async () => {
+  if (loading.value) {
+    toast.warning("Data sedang dimuat, coba lagi sebentar.");
+    return;
+  }
+  if (masterData.value.length === 0) {
+    toast.warning("Tidak ada data header untuk diekspor.");
+    return;
+  }
 
-      const response = await api.get<FskExportHeader[]>("/fsk/export-headers", {
-        params: filters,
-      });
+  try {
+    const rows = masterData.value.map((item) => {
+      const row: Record<string, CellValue> = {};
+      for (const def of HEADER_COLS) row[def.col.key] = def.value(item);
+      return row;
+    });
 
-      if (response.data.length === 0) {
-        toast.warning("Tidak ada data header untuk diekspor.");
-        return;
-      }
+    await buildStyledWorkbook({
+      sheetName: "FSK Header",
+      title: "LAPORAN FORM SETORAN KASIR (FSK)",
+      subtitle: buildSubtitle(),
+      columns: HEADER_COLS.map((d) => d.col),
+      rows,
+      filename: `Export_FSK_Header_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error("Gagal mengekspor data header.");
+  }
+};
 
-      toast.info("Membuat file Excel Header...");
+const exportDetailData = async () => {
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
 
-      // Mapping Format Data
-      const formattedHeader = response.data.map((item) => ({
-        Nomor: item.Nomor,
-        "Tgl Setor": item.TglSetor ? formatDateIndo(item.TglSetor) : "",
-        "Tgl Verifikasi": item.TglVerifikasi ? formatDateIndo(item.TglVerifikasi) : "",
-        "Dibuat Oleh": item.DibuatOleh,
-        "Diverifikasi Oleh": item.DiverifikasiOleh,
-        Closing: item.Closing,
-      }));
+  try {
+    const response = await api.get<FskExportLine[]>("/fsk/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+    const lines = response.data;
 
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
-
-      // [FITUR] Auto Width Columns
-      worksheet["!cols"] = getAutoColumnWidth(formattedHeader);
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "FSK Header");
-      XLSX.writeFile(workbook, "Export_FSK_Header.xlsx");
-      toast.success("File Header berhasil dibuat.");
-    } catch (error: unknown) {
-      // [PERBAIKAN] Tambahkan unknown
-      let msg = "Gagal mengekspor data header.";
-      if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
-      else if (error instanceof Error) msg = error.message;
-
-      toast.error(msg); // [PERBAIKAN] Cuma kirim string
+    if (!lines?.length) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
+      return;
     }
 
-    // === EXPORT DETAIL ===
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
+    const headerDefs = HEADER_COLS.filter((d) => DETAIL_HEADER_KEYS.includes(d.col.key));
 
-      const response = await api.get<FskExportDetail[]>("/fsk/export-details", {
-        params: filters,
-      });
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
 
-      if (response.data.length === 0) {
-        toast.warning("Tidak ada data detail untuk diekspor.");
-        return;
+    const rows = lines.map((l) => {
+      const isFirst = l.Nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.Nomor;
       }
+      groupIds.push(groupNo);
 
-      toast.info("Membuat file Excel Detail...");
+      const row: Record<string, CellValue> = {};
+      for (const def of headerDefs) row[def.col.key] = isFirst ? def.value(l) : "";
 
-      // Mapping Format Data
-      const formattedDetail = response.data.map((row) => ({
-        ...row,
-        "Tanggal Setor": row["Tanggal Setor"] ? formatDateIndo(row["Tanggal Setor"]) : "",
-        "Tanggal Verifikasi": row["Tanggal Verifikasi"]
-          ? formatDateIndo(row["Tanggal Verifikasi"])
-          : "",
-      }));
+      row.Jenis = txt(l.Jenis);
+      row.NominalSetor = numVal(l.NominalSetor);
+      row.NominalVerifikasi = numVal(l.NominalVerifikasi);
+      return row;
+    });
 
-      // Setup Layout Excel
-      const title = "LAPORAN DETAIL FORM SETORAN KASIR (FSK)";
-      const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
-        filters.endDate
-      )}`;
-      const tableHeaders = Object.keys(formattedDetail[0]);
+    const columns: ExportColumn[] = [
+      ...headerDefs.map((d) => d.col),
+      { header: "Jenis Setoran", key: "Jenis", width: 24 },
+      { header: "Nominal Setor", key: "NominalSetor", width: 16, numFmt: "#,##0", sum: true },
+      {
+        header: "Nominal Verifikasi",
+        key: "NominalVerifikasi",
+        width: 18,
+        numFmt: "#,##0",
+        sum: true,
+      },
+    ];
 
-      const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
-      const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
-
-      const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      // Merge Judul
-      const merge = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
-      ];
-      worksheet["!merges"] = merge;
-
-      // [FITUR] Auto Width Columns
-      worksheet["!cols"] = tableHeaders.map((header) => ({ wch: Math.max(header.length + 5, 15) }));
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "FSK Detail");
-      XLSX.writeFile(workbook, "Export_FSK_Detail.xlsx");
-      toast.success("File Detail berhasil dibuat.");
-    } catch (error) {
-      let message = "Gagal mengekspor data detail.";
-      if (error instanceof Error) message = error.message;
-      toast.error(message);
-    }
+    await buildStyledWorkbook({
+      sheetName: "FSK Detail",
+      title: "LAPORAN DETAIL FORM SETORAN KASIR (FSK)",
+      subtitle: buildSubtitle(),
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_FSK_Detail_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error(apiMessage(error, "Gagal mengekspor data detail."));
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -388,13 +453,14 @@ watch(filters, fetchMasterData, { deep: true });
 <template>
   <PageLayout title="Browse Form Setoran Kasir" icon="mdi-cash-register">
     <template #header-actions>
-      <v-tooltip location="bottom" :disabled="!hasTodayFsk">
+      <v-tooltip location="bottom" :disabled="!newButtonDisabledReason">
         <template #activator="{ props }">
           <span v-bind="props">
             <v-btn
               size="small"
+              variant="flat"
+              class="btn-primary-red"
               prepend-icon="mdi-plus"
-              color="primary"
               :disabled="!!newButtonDisabledReason"
               @click="router.push({ name: 'FskCreate' })"
               >Baru</v-btn
@@ -406,6 +472,8 @@ watch(filters, fetchMasterData, { deep: true });
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit') || isKdcUser"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-pencil"
         :disabled="!isSingleSelected || (!canBeModified && !isKdcUser)"
         @click="handleEdit"
@@ -419,7 +487,8 @@ watch(filters, fetchMasterData, { deep: true });
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
-        color="green"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
         @click="printData"
         prepend-icon="mdi-printer"
@@ -428,15 +497,21 @@ watch(filters, fetchMasterData, { deep: true });
       </v-btn>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
         <v-list density="compact">
-          <v-list-item @click="exportData('header')">
+          <v-list-item @click="exportHeaderData">
             <v-list-item-title>Export Header</v-list-item-title>
           </v-list-item>
-          <v-list-item @click="exportData('detail')">
+          <v-list-item @click="exportDetailData">
             <v-list-item-title>Export Detail</v-list-item-title>
           </v-list-item>
         </v-list>
@@ -444,19 +519,6 @@ watch(filters, fetchMasterData, { deep: true });
     </template>
 
     <div class="browse-content">
-      <v-alert
-        type="info"
-        variant="tonal"
-        density="compact"
-        icon="mdi-information"
-        class="mx-3 mt-2 mb-1 custom-alert-fsk"
-        border="start"
-      >
-        <div class="alert-content-small">
-          <strong>Perhatian:</strong> Pembuatan FSK adalah tanda <strong>Closing</strong>. Maksimal
-          <strong>1 FSK per hari</strong>. Gunakan saat operasional benar-benar selesai.
-        </div>
-      </v-alert>
       <div class="filter-section">
         <v-label class="filter-label">Periode:</v-label>
         <v-text-field
@@ -495,6 +557,11 @@ watch(filters, fetchMasterData, { deep: true });
         <v-btn @click="fetchMasterData" icon="mdi-refresh" variant="text" size="small" />
       </div>
 
+      <p v-if="authStore.can(MENU_ID, 'insert')" class="fsk-notice">
+        <v-icon icon="mdi-information-outline" size="14" />
+        Pembuatan FSK menandai Closing. Maksimal 1 FSK per hari, buat setelah operasional selesai.
+      </p>
+
       <div class="table-container">
         <AppDataTable
           v-model="selected"
@@ -504,7 +571,7 @@ watch(filters, fetchMasterData, { deep: true });
           :loading="loading"
           item-value="Nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -520,6 +587,7 @@ watch(filters, fetchMasterData, { deep: true });
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -576,7 +644,7 @@ watch(filters, fetchMasterData, { deep: true });
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
                     <div
@@ -614,33 +682,86 @@ watch(filters, fetchMasterData, { deep: true });
 </template>
 
 <style scoped>
-/* --- Layout Full Height --- */
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  background-color: #9b1717 !important;
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
-  padding: 4px 8px !important;
+  padding: 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  gap: 12px;
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
+}
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon),
+.filter-section :deep(.v-field__prepend-inner .v-icon) {
+  color: #b71c1c !important;
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+/* ══════════ CATATAN FSK ══════════ */
+.fsk-notice {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
 }
-
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.fsk-notice .v-icon {
+  color: #b71c1c;
 }
 
 .table-container {
@@ -665,30 +786,67 @@ watch(filters, fetchMasterData, { deep: true });
   overflow-y: auto !important;
 }
 
-.desktop-table :deep(table) {
+.desktop-table :deep(.v-table__wrapper table) {
   width: max-content;
   min-width: 100%;
 }
 
-/* --- Header Resize --- */
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid
+   (tidak tembus saat scroll horizontal) */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* --- Header Resize (merah polos) --- */
 .resizable-header {
   position: relative;
 
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
 
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
 
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -718,7 +876,7 @@ watch(filters, fetchMasterData, { deep: true });
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgba(var(--v-theme-on-primary), 0.6);
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
 /* --- Detail Sticky --- */
@@ -746,16 +904,25 @@ watch(filters, fetchMasterData, { deep: true });
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background-color: #c62828 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
 }
 
-/* Pewarnaan Baris */
+/* Pewarnaan Baris: belum diverifikasi */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
 }
@@ -764,27 +931,36 @@ watch(filters, fetchMasterData, { deep: true });
   color: rgb(var(--v-theme-on-surface));
 }
 
-.custom-alert-fsk {
-  min-height: unset !important;
-  padding: 2px 8px !important;
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
   border-radius: 8px;
-
-  /* optional: biar lebih tipis secara visual */
-  box-shadow: none !important;
+  background-color: rgba(183, 28, 28, 0.05);
 }
-
-.custom-alert-fsk :deep(.v-alert__prepend) {
-  margin-inline-end: 6px !important;
-  align-self: center;
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
 }
-
-.custom-alert-fsk :deep(.v-icon) {
-  font-size: 16px !important;
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-
-.alert-content-small {
-  font-size: 10px !important;
-  line-height: 1.15 !important;
-  padding: 0 !important;
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 }
 </style>

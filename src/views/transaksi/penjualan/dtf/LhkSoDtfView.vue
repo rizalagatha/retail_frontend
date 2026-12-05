@@ -70,6 +70,7 @@ const selectedCabang = ref(authStore.user?.cabang || "");
 const selected = ref<LhkHeader[]>([]);
 const jenisOrderList = ref<{ kode: string; nama: string }[]>([]);
 const selectedJenisOrder = ref("ALL");
+const isMounted = ref(false);
 
 // const isConfirmDialogVisible = ref(false);
 // const itemToDelete = ref<LhkHeader | null>(null);
@@ -195,7 +196,6 @@ const fetchCabangList = async () => {
       if (!hasAll) {
         cabangList.value.unshift({ kode: "ALL", nama: "SEMUA STORE" });
       }
-      selectedCabang.value = "ALL";
     }
   } catch (err: unknown) {
     let msg = "Gagal memuat daftar cabang.";
@@ -219,9 +219,31 @@ const fetchJenisOrderList = async () => {
   }
 };
 
+const NUMERIC_KEYS = [
+  "PanjangMtr",
+  "BuanganMtr",
+  "LuasRiil",
+  "TotalLuasSistem",
+  "Selisih",
+  "TotalJumlahSistem",
+  "TotalJumlahRiil",
+  "TotalReject",
+  "TotalStitch",
+] as const;
+
+// SUM() dari MariaDB bisa tiba sebagai string/null; ubah ke number supaya sort, format, dan Excel benar
+const normalizeRow = (row: LhkHeader): LhkHeader => {
+  const out = { ...row };
+  for (const k of NUMERIC_KEYS) out[k] = Number(row[k] ?? 0);
+  return out;
+};
+
+let fetchSeq = 0;
+
 const fetchData = async () => {
   if (!startDate.value || !endDate.value || !selectedCabang.value || !selectedJenisOrder.value)
     return;
+  const seq = ++fetchSeq;
   isLoading.value = true;
   try {
     const res = await api.get("/lhk-so-dtf", {
@@ -229,16 +251,18 @@ const fetchData = async () => {
         startDate: startDate.value,
         endDate: endDate.value,
         cabang: selectedCabang.value,
-        jenisOrder: selectedJenisOrder.value, // [BARU] Kirim ke backend
+        jenisOrder: selectedJenisOrder.value,
       },
     });
-    list.value = res.data;
+    if (seq !== fetchSeq) return; // respons lama, abaikan
+    list.value = (res.data as LhkHeader[]).map(normalizeRow);
   } catch (err: unknown) {
+    if (seq !== fetchSeq) return;
     let msg = "Gagal memuat data LHK.";
     if (axios.isAxiosError(err)) msg = err.response?.data?.message || msg;
     toast.error(msg);
   } finally {
-    isLoading.value = false;
+    if (seq === fetchSeq) isLoading.value = false;
   }
 };
 
@@ -558,14 +582,15 @@ onMounted(async () => {
 
     // 3. Fetch data referensi dan data tabel berurutan
     await fetchCabangList();
-    await fetchJenisOrderList(); // [BARU] Panggil API jenis order
+    await fetchJenisOrderList();
     await fetchData();
+    isMounted.value = true;
   }
 });
 
 // [BARU] Tambahkan selectedJenisOrder ke dalam watch
 watch([startDate, endDate, selectedCabang, selectedJenisOrder], () => {
-  if (hasViewPermission.value) {
+  if (isMounted.value && hasViewPermission.value) {
     saveStateToSession();
     fetchData();
   }
@@ -592,7 +617,8 @@ onBeforeRouteLeave((to, from, next) => {
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
-        color="primary"
+        class="btn-primary-red"
+        variant="flat"
         prepend-icon="mdi-plus"
         @click="router.push('/transaksi/penjualan/dtf/lhk-so-dtf/edit')"
         >Baru</v-btn
@@ -600,6 +626,8 @@ onBeforeRouteLeave((to, from, next) => {
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!canEditOrDelete"
         prepend-icon="mdi-pencil"
         @click="handleEdit"
@@ -619,11 +647,11 @@ onBeforeRouteLeave((to, from, next) => {
       <v-menu offset-y v-if="authStore.can(MENU_ID, 'view')">
         <template v-slot:activator="{ props }">
           <v-btn
-            color="teal"
             size="small"
+            variant="tonal"
+            class="btn-header-action"
             prepend-icon="mdi-file-excel"
             v-bind="props"
-            class="ms-2"
           >
             Export Data
           </v-btn>
@@ -659,16 +687,16 @@ onBeforeRouteLeave((to, from, next) => {
           density="compact"
           hide-details
           variant="outlined"
-          style="min-width: 140px"
+          class="periode-field"
         />
-        <span class="mx-2">s/d</span>
+        <span class="mx-1">s/d</span>
         <v-text-field
           v-model="endDate"
           type="date"
           density="compact"
           hide-details
           variant="outlined"
-          style="min-width: 140px"
+          class="periode-field"
         />
         <span class="filter-label ms-4">Store:</span>
         <v-select
@@ -679,7 +707,8 @@ onBeforeRouteLeave((to, from, next) => {
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 180px"
+          class="cabang-select"
+          :menu-props="{ class: 'lhk-filter-menu' }"
         />
         <span class="filter-label ms-4">Jenis:</span>
         <v-select
@@ -690,7 +719,8 @@ onBeforeRouteLeave((to, from, next) => {
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 180px"
+          class="cabang-select"
+          :menu-props="{ class: 'lhk-filter-menu' }"
         />
         <v-spacer />
         <v-btn
@@ -881,12 +911,12 @@ onBeforeRouteLeave((to, from, next) => {
 .filter-section {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 8px;
+  padding: 5px 10px;
   flex-shrink: 0;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%),
+    rgb(var(--v-theme-surface));
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
 }
 
 .table-container {
@@ -919,18 +949,24 @@ onBeforeRouteLeave((to, from, next) => {
 /* --- Header Resize --- */
 .resizable-header {
   position: relative;
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid #1976d2 !important;
+  border-bottom: none !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
   padding: 0 8px !important;
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .header-content span,
+.resizable-header .v-icon {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -960,7 +996,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid #ffd54f;
 }
 
 /* --- Utility & State --- */
@@ -970,17 +1006,6 @@ onBeforeRouteLeave((to, from, next) => {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-}
-
-/* Pastikan field filter tidak putih */
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
-}
-
-.filter-section :deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
 }
 
 /* Menangani teks detail yang panjang */
@@ -1005,7 +1030,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 /* Warna baris terpilih */
 :deep(.v-data-table__selected) {
-  background-color: #e3f2fd !important;
+  background-color: rgba(183, 28, 28, 0.08) !important;
 }
 
 /* [FIX] Tata Letak Rata Kiri & Sticky (seperti SoView) */
@@ -1027,6 +1052,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 .detail-table-wrapper {
   border: 1px solid #ddd;
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   background: white;
   overflow-y: auto;
@@ -1062,5 +1088,152 @@ onBeforeRouteLeave((to, from, next) => {
 
 .text-blue {
   color: #1976d2 !important;
+}
+
+/* ══════════════ TEMA MERAH ══════════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* Filter: label, ukuran 11px, lebar tetap, field bernuansa merah */
+.filter-label {
+  color: #b71c1c;
+  font-weight: 600;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.filter-section :deep(.v-field),
+.filter-section :deep(.v-field__input),
+.filter-section :deep(.v-select__selection-text),
+.filter-section :deep(input[type="date"]) {
+  font-size: 11px !important;
+}
+
+.filter-section :deep(.v-field) {
+  min-height: 28px !important;
+  height: 28px !important;
+}
+
+.filter-section :deep(.v-field__input) {
+  min-height: 28px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+.filter-section :deep(input[type="date"]) {
+  padding: 0 !important;
+}
+
+.filter-section :deep(.v-field__append-inner .v-icon) {
+  font-size: 14px !important;
+}
+
+.filter-section .periode-field {
+  flex: 0 0 140px;
+  max-width: 140px;
+}
+
+.filter-section .cabang-select {
+  flex: 0 0 180px;
+  max-width: 180px;
+}
+
+.filter-section .periode-field :deep(.v-field),
+.filter-section .cabang-select :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+
+.filter-section .periode-field :deep(.v-field__outline),
+.filter-section .cabang-select :deep(.v-field__outline) {
+  display: none !important;
+}
+
+.filter-section .periode-field :deep(.v-field--focused),
+.filter-section .cabang-select :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+.filter-section .cabang-select :deep(.v-select__menu-icon) {
+  color: #b71c1c !important;
+  opacity: 0.8 !important;
+}
+
+/* Detail (expanded row) */
+.detail-table :deep(thead th) {
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+/* Stripe & hover baris */
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.05) !important;
+}
+
+/* Footer pagination */
+.desktop-table :deep(.v-data-table-footer) {
+  padding: 8px 16px !important;
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon) {
+  background-color: rgba(183, 28, 28, 0.06);
+  border-radius: 8px !important;
+  min-width: 32px !important;
+  width: 32px;
+  height: 32px;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon .v-icon) {
+  color: #b71c1c;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover) {
+  background-color: #b71c1c;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover .v-icon) {
+  color: #ffffff !important;
+}
+
+.desktop-table :deep(.v-pagination .v-btn--active) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 }
 </style>

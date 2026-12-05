@@ -280,6 +280,27 @@ interface MpPackagingItem {
   checked: boolean;
 }
 
+interface OverdueInvoice {
+  nomor: string;
+  tanggal: string;
+  umur: number;
+  nominal: number;
+  sisa: number;
+}
+
+interface OverdueLookupResponse {
+  customerKode: string;
+  days: number;
+  locked: boolean;
+  invoices: OverdueInvoice[];
+}
+
+interface OverdueAuth {
+  authNomor: string;
+  approver: string;
+  customerKode: string;
+}
+
 // --- Inisialisasi ---
 const router = useRouter();
 const route = useRoute();
@@ -482,6 +503,7 @@ const authPins = reactive({
   pinDiskon1: "",
   pinDiskon2: "",
   pinItem: {} as Record<string, string>, // Untuk menyimpan pin per item
+  authOverdue: "", // authNomor otorisasi lock piutang > 90 hari
 });
 
 const dialogConfirm = reactive({
@@ -519,6 +541,14 @@ const isLockedFsk = ref(false);
 const isLookupOnly = ref(false);
 const customerDebt = ref(0);
 const customerLimit = ref(0);
+const overdueInvoices = ref<OverdueInvoice[]>([]);
+const overdueDays = ref(90);
+const overdueAuth = ref<OverdueAuth | null>(null);
+const isOverdueLocked = computed(() => overdueInvoices.value.length > 0);
+const isOverdueAuthorized = computed(
+  () => !!overdueAuth.value && overdueAuth.value.customerKode === header.customer.kode
+);
+const totalOverdueSisa = computed(() => overdueInvoices.value.reduce((sum, i) => sum + i.sisa, 0));
 const lastSuggestedPromo = ref("");
 const isPromoConfirmVisible = ref(false);
 const pendingPromoData = reactive({ nomor: "", nama: "", diskon: 0 });
@@ -930,6 +960,67 @@ const requestAuthorization = (
   authDialog.onCancel = onCancel;
   authDialog.show = true;
 };
+
+const loadOverdueInvoices = async (customerKode: string) => {
+  overdueInvoices.value = [];
+  if (!isKpr.value || !customerKode || isReadonly.value) return;
+  try {
+    const { data } = await api.get<OverdueLookupResponse>(
+      `/invoice-form/lookup/customer-overdue/${customerKode}`,
+      { params: { nomor: header.nomor || "" } }
+    );
+    if (header.customer.kode !== customerKode) return; // customer sudah berganti
+    overdueDays.value = data.days;
+    overdueInvoices.value = data.locked ? data.invoices : [];
+    if (data.locked) {
+      toast.warning(
+        `Customer punya ${data.invoices.length} invoice belum lunas lebih dari ${data.days} hari. Penyimpanan butuh otorisasi.`
+      );
+    }
+  } catch (error) {
+    console.error("Gagal cek invoice jatuh tempo customer", error);
+  }
+};
+
+const ensureOverdueAuthorized = (): Promise<boolean> =>
+  new Promise((resolve) => {
+    if (!isOverdueLocked.value || isOverdueAuthorized.value) {
+      resolve(true);
+      return;
+    }
+    const daftar = overdueInvoices.value
+      .slice(0, 5)
+      .map((i) => `${i.nomor} (${i.umur} hari, sisa ${formatRupiah(i.sisa)})`)
+      .join("\n");
+    const lainnya =
+      overdueInvoices.value.length > 5
+        ? `\n... dan ${overdueInvoices.value.length - 5} invoice lain`
+        : "";
+
+    requestAuthorization(
+      `Otorisasi Invoice - Piutang > ${overdueDays.value} Hari`,
+      "OVERDUE_90",
+      totalOverdueSisa.value,
+      {
+        transaksi: `OVERDUE ${header.customer.kode}`,
+        keteranganLengkap: `Cust: ${header.customer.nama}\n${overdueInvoices.value.length} invoice belum lunas > ${overdueDays.value} hari:\n${daftar}${lainnya}`,
+      },
+      (authResult) => {
+        overdueAuth.value = {
+          authNomor: authResult.authNomor,
+          approver: authResult.approver,
+          customerKode: header.customer.kode,
+        };
+        authPins.authOverdue = authResult.authNomor;
+        toast.success(`Otorisasi disetujui oleh ${authResult.approver}.`);
+        resolve(true);
+      },
+      () => {
+        toast.info("Otorisasi dibatalkan. Invoice belum bisa dilanjutkan.");
+        resolve(false);
+      }
+    );
+  });
 
 const fetchSalesCounters = async () => {
   try {
@@ -2353,6 +2444,8 @@ const handleProceedToPayment = async () => {
 
   const stokOk = await checkStokMinus();
   if (!stokOk) return;
+  const overdueOk = await ensureOverdueAuthorized();
+  if (!overdueOk) return;
 
   // ============================================================
   // [FIX] JIKA DARI SO, LEWATI SEMUA PENGECEKAN PROMO OTOMATIS
@@ -3438,6 +3531,15 @@ watch(
     header.top = cabang === "SL1" ? 0 : cabang === "KPR" ? 30 : 14;
   }
 );
+
+watch(
+  () => header.customer.kode,
+  (kode) => {
+    overdueAuth.value = null;
+    authPins.authOverdue = "";
+    void loadOverdueInvoices(kode);
+  }
+);
 </script>
 
 <template>
@@ -3817,6 +3919,42 @@ watch(
       </div>
 
       <div class="right-column">
+        <v-alert
+          v-if="isOverdueLocked"
+          :type="isOverdueAuthorized ? 'success' : 'error'"
+          variant="tonal"
+          density="compact"
+          class="overdue-alert"
+        >
+          <div v-if="isOverdueAuthorized">
+            Lock piutang > {{ overdueDays }} hari <strong>sudah diotorisasi</strong> oleh
+            {{ overdueAuth?.approver }}. Invoice boleh dilanjutkan.
+          </div>
+          <template v-else>
+            <div>
+              <strong>Invoice terkunci.</strong> Customer punya {{ overdueInvoices.length }} invoice
+              belum lunas lebih dari {{ overdueDays }} hari (total sisa Rp
+              {{ formatRupiah(totalOverdueSisa) }}).
+            </div>
+            <ul class="overdue-list">
+              <li v-for="inv in overdueInvoices.slice(0, 3)" :key="inv.nomor">
+                {{ inv.nomor }} — {{ inv.umur }} hari — sisa Rp {{ formatRupiah(inv.sisa) }}
+              </li>
+              <li v-if="overdueInvoices.length > 3">
+                dan {{ overdueInvoices.length - 3 }} invoice lain
+              </li>
+            </ul>
+            <v-btn
+              size="x-small"
+              variant="flat"
+              class="btn-primary-red mt-1"
+              prepend-icon="mdi-shield-key-outline"
+              @click="ensureOverdueAuthorized()"
+            >
+              Minta Otorisasi
+            </v-btn>
+          </template>
+        </v-alert>
         <div class="top-right-header scanner-section-wrap">
           <div v-if="!header.nomorSo" class="scanner-wrapper d-flex ga-2 align-center">
             <v-text-field
@@ -5469,6 +5607,16 @@ watch(
 .btn-footer-action:disabled {
   opacity: 0.4;
   border-color: rgba(0, 0, 0, 0.1);
+}
+
+.overdue-alert {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.overdue-list {
+  margin: 4px 0 0 16px;
+  padding: 0;
 }
 
 /* ══════════════ RESPONSIVE FOOTER (dari SO) ══════════════ */

@@ -4,7 +4,7 @@ import { useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
-import { format, subDays, parseISO } from "date-fns";
+import { format, subDays, addDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import * as XLSX from "xlsx";
 import type { AxiosError } from "axios";
@@ -31,6 +31,7 @@ type StatusPacking = "DITERIMA" | "SEBAGIAN" | "BELUM";
 interface MasterItem {
   nomor: string;
   tanggal: string;
+  tglDibuat: string | null; // timestamp STBJ dibuat (YYYY-MM-DD HH:mm:ss)
   nomorTerima: string | null; // bisa lebih dari satu, dipisah koma
   tglTerima: string | null; // tanggal penerimaan terakhir
   nomorTolak: string | null;
@@ -151,6 +152,7 @@ const headers = ref<DataTableHeader[]>([
   { title: "", key: "data-table-expand", width: 50, fixed: true },
   { title: "Nomor STBJ", key: "nomor", width: 160, fixed: true },
   { title: "Tanggal", key: "tanggal", width: 110 },
+  { title: "Tgl Dibuat", key: "tglDibuat", width: 140 },
   { title: "Asal Gudang", key: "asalGudang", width: 120 },
   { title: "Status Terima", key: "statusTerima", align: "center", width: 120 },
   { title: "% Terima", key: "persen", align: "center", width: 130 },
@@ -210,6 +212,8 @@ const metaAsal = (a: unknown) =>
 
 const fmtQty = (n: unknown) => Number(n || 0).toLocaleString("id-ID");
 const fmtTgl = (v: string | null | undefined) => (v ? format(new Date(v), "dd/MM/yyyy") : "-");
+const fmtWaktu = (v: unknown) =>
+  typeof v === "string" && v ? format(parseISO(v), "dd/MM/yyyy HH:mm") : "-";
 
 // --- Detail: dikelompokkan per packing (sumber: baris detail dari server) ---
 const groupedDetails = computed<Record<string, PackingGroup[]>>(() => {
@@ -258,6 +262,14 @@ const activeGroup = (nomor: string): PackingGroup | null => {
   return groupedDetails.value[nomor]?.find((g) => g.packing === key) ?? null;
 };
 
+// Angka dibandingkan sebagai angka; selain itu (mis. timestamp ISO) sebagai teks
+const bandingkan = (a: string, b: string) => {
+  const na = Number(a);
+  const nb = Number(b);
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 // --- Logic Filter Client-Side ---
 const filteredList = computed(() => {
   let data = [...masterData.value];
@@ -284,13 +296,13 @@ const filteredList = computed(() => {
           case "!=":
             return s !== target;
           case ">":
-            return Number(s) > Number(target);
+            return bandingkan(s, target) > 0;
           case ">=":
-            return Number(s) >= Number(target);
+            return bandingkan(s, target) >= 0;
           case "<":
-            return Number(s) < Number(target);
+            return bandingkan(s, target) < 0;
           case "<=":
-            return Number(s) <= Number(target);
+            return bandingkan(s, target) <= 0;
           case "contains":
             return s.includes(target);
           case "starts":
@@ -319,6 +331,7 @@ const uniqueValues = (key: string): Array<string | number> => {
 
 const formatFilterValue = (key: string, val: string | number) => {
   if (!val) return "-";
+  if (key === "tglDibuat") return fmtWaktu(val);
   if (["tanggal"].includes(key)) {
     try {
       return format(new Date(String(val)), "dd/MM/yyyy");
@@ -538,6 +551,7 @@ const exportData = async (type: "header" | "detail") => {
         ...item,
         // Format semua field tanggal yang ada
         tanggal: item.tanggal ? formatDateIndo(item.tanggal) : "",
+        tglDibuat: item.tglDibuat ? fmtWaktu(item.tglDibuat) : "",
         tglTerima: item.tglTerima ? formatDateIndo(item.tglTerima) : "",
         tglTolak: item.tglTolak ? formatDateIndo(item.tglTolak) : "",
       }));
@@ -615,6 +629,100 @@ const exportData = async (type: "header" | "detail") => {
   }
 };
 
+// --- Rekap Penerimaan (per minggu / bulan) ---
+type PeriodeRekap = "WEEK" | "MONTH";
+type SisiRekap = "dc" | "retail" | "gabungan";
+
+interface RekapSisi {
+  target: number;
+  diterima: number;
+  persen: number | null;
+}
+
+interface RekapRow {
+  periode: string;
+  dc: RekapSisi;
+  retail: RekapSisi;
+  gabungan: RekapSisi;
+}
+
+interface RekapResult {
+  periode: PeriodeRekap;
+  rows: RekapRow[];
+  total: Record<SisiRekap, RekapSisi>;
+}
+
+const SISI_REKAP: { key: SisiRekap; label: string }[] = [
+  { key: "dc", label: "Stok DC" },
+  { key: "retail", label: "SPK Retail" },
+  { key: "gabungan", label: "Gabungan" },
+];
+
+const rekapDialog = ref(false);
+const loadingRekap = ref(false);
+const rekapData = ref<RekapResult | null>(null);
+const rekapFilters = reactive({
+  startDate: format(subDays(new Date(), 90), "yyyy-MM-dd"),
+  endDate: format(new Date(), "yyyy-MM-dd"),
+  periode: "WEEK" as PeriodeRekap,
+});
+let rekapSeq = 0;
+
+const fetchRekap = async () => {
+  const seq = ++rekapSeq;
+  loadingRekap.value = true;
+  try {
+    const response = await api.get<RekapResult>("/terima-stbj/rekap", {
+      params: {
+        startDate: rekapFilters.startDate,
+        endDate: rekapFilters.endDate,
+        gudang: filters.gudang,
+        periode: rekapFilters.periode,
+      },
+    });
+    if (seq !== rekapSeq) return; // abaikan respons lama
+    rekapData.value = response.data;
+  } catch (error) {
+    if (seq !== rekapSeq) return;
+    const err = error as AxiosError<{ message?: string }>;
+    toast.error(err.response?.data?.message || "Gagal memuat rekap penerimaan.");
+  } finally {
+    if (seq === rekapSeq) loadingRekap.value = false;
+  }
+};
+
+const openRekap = () => {
+  rekapDialog.value = true;
+  fetchRekap();
+};
+
+watch(
+  rekapFilters,
+  () => {
+    if (rekapDialog.value) fetchRekap();
+  },
+  { deep: true }
+);
+
+const labelPeriodeRekap = (key: string, periode: PeriodeRekap) => {
+  const d = parseISO(key);
+  if (periode === "MONTH") {
+    return new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" }).format(d);
+  }
+  return `${format(d, "dd/MM")} - ${format(addDays(d, 6), "dd/MM/yyyy")}`;
+};
+
+const fmtPersen = (p: number | null) => (p === null ? "-" : `${p.toLocaleString("id-ID")}%`);
+
+const kelasPersen = (p: number | null) =>
+  p === null
+    ? "text-grey"
+    : p >= 100
+    ? "text-success"
+    : p > 0
+    ? "text-orange-darken-3"
+    : "text-error";
+
 onMounted(fetchMasterData);
 watch(filters, fetchMasterData, { deep: true });
 </script>
@@ -672,6 +780,15 @@ watch(filters, fetchMasterData, { deep: true });
           >
         </v-list>
       </v-menu>
+
+      <v-btn
+        size="small"
+        variant="tonal"
+        class="btn-header-action"
+        prepend-icon="mdi-chart-box-outline"
+        @click="openRekap"
+        >Rekap</v-btn
+      >
     </template>
 
     <div class="browse-content">
@@ -870,6 +987,10 @@ watch(filters, fetchMasterData, { deep: true });
 
           <template #[`item.tanggal`]="{ item }">
             {{ format(parseISO(item.tanggal), "dd/MM/yyyy") }}
+          </template>
+
+          <template #[`item.tglDibuat`]="{ item }">
+            {{ fmtWaktu(item.tglDibuat) }}
           </template>
 
           <template #[`item.statusTerima`]="{ item }">
@@ -1126,6 +1247,113 @@ watch(filters, fetchMasterData, { deep: true });
           <v-spacer />
           <v-btn variant="text" @click="customFilterDialog = false">Batal</v-btn>
           <v-btn variant="flat" class="btn-primary-red" @click="applyCustomFilter">Terapkan</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="rekapDialog" max-width="1000px" scrollable>
+      <v-card>
+        <v-card-title class="rekap-title">
+          Rekap Penerimaan STBJ — {{ filters.gudangNama }}
+        </v-card-title>
+
+        <v-card-text class="pa-3">
+          <div class="rekap-filter">
+            <v-btn-toggle
+              v-model="rekapFilters.periode"
+              mandatory
+              density="compact"
+              variant="outlined"
+              color="error"
+              class="rekap-toggle"
+            >
+              <v-btn value="WEEK" size="small">Per Minggu</v-btn>
+              <v-btn value="MONTH" size="small">Per Bulan</v-btn>
+            </v-btn-toggle>
+
+            <v-spacer />
+
+            <span class="filter-label">Tgl Terima / Kirim</span>
+            <v-text-field
+              v-model="rekapFilters.startDate"
+              type="date"
+              density="compact"
+              hide-details
+              variant="outlined"
+              class="rekap-date"
+            />
+            <span class="rekap-sd">s/d</span>
+            <v-text-field
+              v-model="rekapFilters.endDate"
+              type="date"
+              density="compact"
+              hide-details
+              variant="outlined"
+              class="rekap-date"
+            />
+          </div>
+
+          <v-progress-linear v-if="loadingRekap" indeterminate color="error" class="mb-1" />
+
+          <v-table v-if="rekapData" density="compact" fixed-header class="rekap-table">
+            <thead>
+              <tr>
+                <th rowspan="2" class="text-start">
+                  {{ rekapData.periode === "WEEK" ? "Minggu (Sen - Min)" : "Bulan" }}
+                </th>
+                <th v-for="s in SISI_REKAP" :key="s.key" colspan="3" class="rekap-group">
+                  {{ s.label }}
+                </th>
+              </tr>
+              <tr>
+                <template v-for="s in SISI_REKAP" :key="s.key">
+                  <th class="text-end rekap-group">Target</th>
+                  <th class="text-end">Diterima</th>
+                  <th class="text-end">%</th>
+                </template>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="rekapData.rows.length === 0">
+                <td colspan="10" class="text-center text-grey py-3">
+                  Tidak ada data pada periode ini.
+                </td>
+              </tr>
+              <tr v-for="row in rekapData.rows" :key="row.periode">
+                <td>{{ labelPeriodeRekap(row.periode, rekapData.periode) }}</td>
+                <template v-for="s in SISI_REKAP" :key="s.key">
+                  <td class="text-end rekap-group">{{ fmtQty(row[s.key].target) }}</td>
+                  <td class="text-end">{{ fmtQty(row[s.key].diterima) }}</td>
+                  <td class="text-end font-weight-bold" :class="kelasPersen(row[s.key].persen)">
+                    {{ fmtPersen(row[s.key].persen) }}
+                  </td>
+                </template>
+              </tr>
+            </tbody>
+            <tfoot v-if="rekapData.rows.length > 0">
+              <tr>
+                <td>Total</td>
+                <template v-for="s in SISI_REKAP" :key="s.key">
+                  <td class="text-end rekap-group">{{ fmtQty(rekapData.total[s.key].target) }}</td>
+                  <td class="text-end">{{ fmtQty(rekapData.total[s.key].diterima) }}</td>
+                  <td class="text-end" :class="kelasPersen(rekapData.total[s.key].persen)">
+                    {{ fmtPersen(rekapData.total[s.key].persen) }}
+                  </td>
+                </template>
+              </tr>
+            </tfoot>
+          </v-table>
+
+          <div class="rekap-note">
+            Target = qty STBJ dikirim (menurut tanggal kirim). Diterima = qty penerimaan (menurut
+            tanggal terima). % bisa lebih dari 100 bila periode itu menerima kiriman periode
+            sebelumnya.
+          </div>
+        </v-card-text>
+
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="rekapDialog = false">Tutup</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1485,6 +1713,93 @@ watch(filters, fetchMasterData, { deep: true });
 .form-field :deep(.v-field--focused) {
   border-color: #b71c1c !important;
   background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* ══════════════ DIALOG REKAP PENERIMAAN ══════════════ */
+.rekap-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #b71c1c;
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+}
+
+.rekap-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 11px;
+}
+
+.rekap-toggle {
+  height: 28px !important;
+}
+
+.rekap-toggle .v-btn {
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.rekap-sd {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.rekap-filter .rekap-date {
+  flex: 0 0 128px;
+  max-width: 128px;
+}
+
+.rekap-filter .rekap-date :deep(.v-field) {
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.rekap-filter .rekap-date :deep(.v-field__input) {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.rekap-filter .rekap-date :deep(input) {
+  padding: 0;
+}
+
+.rekap-filter .rekap-date :deep(input::-webkit-calendar-picker-indicator) {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.rekap-table :deep(th),
+.rekap-table :deep(td) {
+  font-size: 11px !important;
+  padding: 4px 8px !important;
+  height: 30px !important;
+}
+
+.rekap-table :deep(thead th) {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-align: center;
+}
+
+.rekap-table :deep(.rekap-group) {
+  border-left: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.rekap-table :deep(tfoot td) {
+  font-weight: 700;
+  background-color: rgba(183, 28, 28, 0.06);
+  border-top: 2px solid rgba(183, 28, 28, 0.35);
+}
+
+.rekap-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.6);
 }
 </style>
 

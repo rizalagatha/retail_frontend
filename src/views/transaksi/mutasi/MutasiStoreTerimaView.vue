@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, watch } from "vue";
+import type { CSSProperties } from "vue";
 import { useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
@@ -7,8 +8,9 @@ import api from "@/services/api";
 import { format, subDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import MasterProductSearchModal from "@/components/lookup/MasterProductSearchModal.vue";
-import * as XLSX from "xlsx";
-import { AxiosError } from "axios";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
+import type { AxiosError } from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
 
 // Interface Header (Wajib untuk Resize)
@@ -34,27 +36,17 @@ interface MasterItem {
   closing: "Y" | "N" | string;
 }
 interface DetailItem {
-  nomor_kirim: string;
-  tanggal_kirim?: string;
-  nomor_terima?: string;
-  tanggal_terima?: string;
-  dari_store?: string;
-  kode_barang: string;
-  nama_barang: string;
-  ukuran?: string;
-  jumlah?: number;
+  kode: string;
+  nama: string;
+  ukuran: string;
+  jumlah: number;
 }
-interface MutasiTerimaExportRow {
-  nomor_kirim: string;
-  tanggal_kirim?: string | Date;
-  nomor_terima?: string;
-  tanggal_terima?: string | Date;
-  dari_store?: string;
-  kode_barang: string;
-  nama_barang: string;
-  ukuran?: string;
-  jumlah?: number;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris barang
+interface MutasiTerimaExportLine extends MasterItem {
+  kode: string;
+  nama: string;
+  ukuran: string;
+  jumlah: number;
 }
 interface Cabang {
   kode: string;
@@ -71,7 +63,6 @@ const MENU_ID = "47";
 const masterData = ref<MasterItem[]>([]);
 const details = ref<Record<string, DetailItem[]>>({});
 const loading = ref(true);
-const list = ref<MasterItem[]>([]);
 const loadingDetails = ref(new Set<string>());
 const selected = ref<MasterItem[]>([]);
 const expanded = ref<string[]>([]);
@@ -142,6 +133,33 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
+// --- Sticky header untuk kolom freeze (header kustom tidak menempel otomatis) ---
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
+
 // --- Logic Selected Row ---
 const handleRowClick = (_event: Event, { item }: { item: MasterItem }) => {
   selected.value = [item];
@@ -172,20 +190,28 @@ const fetchCabangList = async () => {
   }
 };
 
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
-  if (!filters.cabang) return;
+  if (!filters.cabang) {
+    loading.value = false;
+    return;
+  }
+  const seq = ++fetchSeq;
   loading.value = true;
   selected.value = [];
   expanded.value = [];
   details.value = {};
   try {
     const response = await api.get("/mutasi-terima", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
   } catch (err: unknown) {
+    if (seq !== fetchSeq) return;
     const error = err as AxiosError<{ message: string }>;
     toast.error(error.response?.data?.message || "Gagal mengambil data.");
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -270,7 +296,6 @@ const onMasterProductSelected = (product: { kode: string; nama: string }) => {
 const formatDateIndo = (dateString: string | Date | null | undefined) => {
   if (!dateString) return "";
   const date = new Date(dateString);
-  // Validasi date valid
   if (isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
@@ -279,103 +304,145 @@ const formatDateIndo = (dateString: string | Date | null | undefined) => {
   }).format(date);
 };
 
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+
+// Label sama dengan yang tampil di halaman
+const closingLabel = (v: string) => (v === "Y" ? "YA" : "");
+const statusTerimaLabel = (nomorTerima: string | null) =>
+  nomorTerima ? "Sudah Diterima" : "Belum Diterima";
+
+const exportColumns = (): ExportColumn[] => [
+  { header: "Nomor Kirim", key: "nomor", width: 20 },
+  { header: "Tgl Kirim", key: "tanggal", width: 18, align: "center" },
+  { header: "Nomor Terima", key: "nomorTerima", width: 20 },
+  { header: "Tgl Terima", key: "tglTerima", width: 18, align: "center" },
+  { header: "Dari Store", key: "dariStore", width: 28 },
+  { header: "Keterangan", key: "keterangan", width: 40, wrap: true },
+  { header: "User", key: "user", width: 12, align: "center" },
+  { header: "Closing", key: "closing", width: 10, align: "center" },
+  { header: "Status Terima", key: "statusTerima", width: 16, align: "center" },
+];
+
 // --- Fungsi Export Data ---
 const exportData = async (type: "header" | "detail") => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  const itemLabel = filters.itemCode
+    ? `   |   Barang : ${filters.itemCode}${
+        searchItemName.value ? ` - ${searchItemName.value}` : ""
+      }`
+    : "";
+  const periode = `Periode Kirim : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang : ${cabangLabel}${itemLabel}`;
+
+  // === EXPORT HEADER (dari data yang tampil di halaman) ===
   if (type === "header") {
-    if (list.value.length === 0) {
+    if (masterData.value.length === 0) {
       toast.warning("Tidak ada data header untuk diekspor.");
       return;
     }
 
     try {
-      toast.info("Menyiapkan file Excel Header...");
-
-      // Mapping Data Header dengan Interface MasterItem
-      const formattedHeader = list.value.map((item: MasterItem) => ({
-        "Nomor Kirim": item.nomor,
-        "Tanggal Kirim": formatDateIndo(item.tanggal),
-        "Nomor Terima": item.nomorTerima,
-        "Tanggal Terima": formatDateIndo(item.tglTerima),
-        "Dari Store": item.dariStore,
-        Keterangan: item.keterangan,
-        User: item.usr,
-        Closing: item.closing,
+      const rows = masterData.value.map((item) => ({
+        nomor: item.nomor,
+        tanggal: formatDateIndo(item.tanggal),
+        nomorTerima: txt(item.nomorTerima),
+        tglTerima: formatDateIndo(item.tglTerima),
+        dariStore: txt(item.dariStore),
+        keterangan: txt(item.keterangan),
+        user: txt(item.usr),
+        closing: closingLabel(item.closing),
+        statusTerima: statusTerimaLabel(item.nomorTerima),
       }));
 
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Mutasi Terima Header");
-      XLSX.writeFile(workbook, "Export_Mutasi_Terima_Header.xlsx");
-      toast.success("File Header berhasil diekspor.");
-    } catch (err: unknown) {
-      const error = err as AxiosError<{ message?: string }>;
-      toast.error(error.response?.data?.message || "Gagal mengekspor data header.");
-    }
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
-
-      // Request API dengan Generic Type
-      const response = await api.get<MutasiTerimaExportRow[]>("/mutasi-terima/export-details", {
-        params: filters,
+      await buildStyledWorkbook({
+        sheetName: "Mutasi Terima Header",
+        title: "LAPORAN MUTASI ANTAR STORE (TERIMA)",
+        subtitle: periode,
+        columns: exportColumns(),
+        rows,
+        filename: `Export_Mutasi_Terima_Header_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
       });
-
-      const detailData = response.data;
-
-      if (!detailData || detailData.length === 0) {
-        toast.warning("Tidak ada data detail ditemukan untuk filter yang dipilih.");
-        return;
-      }
-
-      toast.info("Membuat file Excel Detail...");
-
-      // Mapping Data Detail (Rename Key & Format Date)
-      const formattedDetail = detailData.map((item) => ({
-        "Nomor Kirim": item.nomor_kirim,
-        "Tanggal Kirim": formatDateIndo(item.tanggal_kirim),
-        "Nomor Terima": item.nomor_terima || "-",
-        "Tanggal Terima": formatDateIndo(item.tanggal_terima),
-        "Dari Store": item.dari_store,
-        "Kode Barang": item.kode_barang,
-        "Nama Barang": item.nama_barang,
-        Ukuran: item.ukuran,
-        Jumlah: item.jumlah,
-      }));
-
-      // Setup Layout Excel
-      const title = "LAPORAN DETAIL MUTASI TERIMA";
-      const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
-        filters.endDate
-      )}`;
-      const tableHeaders = Object.keys(formattedDetail[0]);
-
-      // Convert ke Array of Values
-      const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
-      const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
-
-      const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      // Merge Judul
-      const merge = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
-      ];
-      worksheet["!merges"] = merge;
-
-      // Auto Width
-      const colWidths = tableHeaders.map((header) => ({ wch: header.length + 5 }));
-      worksheet["!cols"] = colWidths;
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Mutasi Terima Detail");
-      XLSX.writeFile(workbook, "Export_Mutasi_Terima_Detail.xlsx");
-      toast.success("File Detail berhasil diekspor.");
-    } catch (error) {
-      let message = "Gagal mengekspor data detail.";
-      if (error instanceof Error) message = error.message;
-      toast.error(message);
+      toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+    } catch (err: unknown) {
+      console.error(err);
+      toast.error("Gagal membuat file Excel.");
     }
+    return;
+  }
+
+  // === EXPORT DETAIL (dari server, filter sama dengan halaman) ===
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
+
+  try {
+    const response = await api.get<MutasiTerimaExportLine[]>("/mutasi-terima/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+    const lines = response.data;
+
+    if (lines.length === 0) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
+      return;
+    }
+
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
+
+    const rows = lines.map((l) => {
+      const isFirst = l.nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.nomor;
+      }
+      groupIds.push(groupNo);
+
+      return {
+        nomor: isFirst ? l.nomor : "",
+        tanggal: isFirst ? formatDateIndo(l.tanggal) : "",
+        nomorTerima: isFirst ? txt(l.nomorTerima) : "",
+        tglTerima: isFirst ? formatDateIndo(l.tglTerima) : "",
+        dariStore: isFirst ? txt(l.dariStore) : "",
+        keterangan: isFirst ? txt(l.keterangan) : "",
+        user: isFirst ? txt(l.usr) : "",
+        closing: isFirst ? closingLabel(l.closing) : "",
+        statusTerima: isFirst ? statusTerimaLabel(l.nomorTerima) : "",
+        kode: l.kode,
+        nama: txt(l.nama),
+        ukuran: txt(l.ukuran),
+        jumlah: Number(l.jumlah ?? 0) || 0,
+      };
+    });
+
+    const columns: ExportColumn[] = [
+      ...exportColumns(),
+      { header: "Kode Barang", key: "kode", width: 16 },
+      { header: "Nama Barang", key: "nama", width: 40 },
+      { header: "Ukuran", key: "ukuran", width: 10, align: "center" },
+      { header: "Jumlah", key: "jumlah", width: 10, numFmt: "#,##0", sum: true },
+    ];
+
+    await buildStyledWorkbook({
+      sheetName: "Mutasi Terima Detail",
+      title: "LAPORAN DETAIL MUTASI ANTAR STORE (TERIMA)",
+      subtitle: periode,
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_Mutasi_Terima_Detail_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message?: string }>;
+    toast.error(
+      error.response?.data?.message ||
+        (err instanceof Error ? err.message : "Gagal mengekspor data detail.")
+    );
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -413,10 +480,11 @@ watch(
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
+        variant="flat"
+        class="btn-primary-red"
         prepend-icon="mdi-check"
-        color="primary"
-        @click="handleTerima"
         :disabled="!canTerima"
+        @click="handleTerima"
       >
         Terima
       </v-btn>
@@ -425,16 +493,22 @@ watch(
         size="small"
         prepend-icon="mdi-undo"
         color="error"
-        @click="handleBatalTerima"
         :disabled="!canBatalTerima"
+        @click="handleBatalTerima"
       >
         Batal Terima
       </v-btn>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props"
-            >Export</v-btn
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
           >
+            Export
+          </v-btn>
         </template>
         <v-list density="compact">
           <v-list-item @click="exportData('header')">
@@ -485,15 +559,14 @@ watch(
           density="compact"
           hide-details
           variant="outlined"
-          class="ms-4"
-          style="max-width: 150px"
+          class="ms-4 filter-kode"
           clearable
           readonly
           @click="openMasterProductSearch"
         >
-          <template #append-inner
-            ><v-icon @click="openMasterProductSearch">mdi-magnify</v-icon></template
-          >
+          <template #append-inner>
+            <v-icon @click="openMasterProductSearch">mdi-magnify</v-icon>
+          </template>
         </v-text-field>
         <v-text-field
           v-model="searchItemName"
@@ -501,8 +574,7 @@ watch(
           density="compact"
           hide-details
           readonly
-          class="ms-1"
-          style="max-width: 300px"
+          class="ms-1 filter-nama"
         />
         <v-spacer />
         <div class="d-flex align-center ga-2 text-caption">
@@ -520,7 +592,7 @@ watch(
           :loading="loading"
           item-value="nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -536,6 +608,7 @@ watch(
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -594,7 +667,7 @@ watch(
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
                     <div v-if="loadingDetails.has(item.nomor)" class="text-center pa-4">
@@ -624,7 +697,7 @@ watch(
     </div>
 
     <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
+      <v-card class="dlg-red">
         <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
         <v-card-text>{{ dialogConfirm.text }}</v-card-text>
         <v-card-actions>
@@ -654,33 +727,85 @@ watch(
 </template>
 
 <style scoped>
-/* --- Layout Full Height --- */
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
   padding: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
+}
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon) {
+  color: #b71c1c !important;
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+/* Global membuat .v-input flex sehingga control/field menyusut mengikuti isi.
+   Beri lebar eksplisit pada wrapper, lalu paksa control & field mengisinya
+   (pola sama dengan .search-field di CSS global). */
+.filter-section :deep(.filter-kode) {
+  width: 170px;
 }
-
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.filter-nama) {
+  width: 280px;
+}
+.filter-section :deep(.filter-kode .v-input__control),
+.filter-section :deep(.filter-nama .v-input__control),
+.filter-section :deep(.filter-kode .v-field),
+.filter-section :deep(.filter-nama .v-field) {
+  width: 100%;
+  min-width: 100%;
 }
 
 .table-container {
@@ -710,25 +835,63 @@ watch(
   min-width: 100%;
 }
 
-/* --- Header Resize --- */
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid
+   (tidak tembus saat scroll horizontal) */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* --- Header Resize (merah) --- */
 .resizable-header {
   position: relative;
 
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
 
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
 
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
 
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -758,7 +921,7 @@ watch(
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgba(var(--v-theme-on-primary), 0.6);
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
 /* --- Detail Sticky --- */
@@ -780,28 +943,80 @@ watch(
   box-sizing: border-box;
 }
 
+/* Lebar kolom detail = 650px, jadi wrapper harus lebih lebar agar tidak scroll */
 .detail-table-wrapper {
   width: 100%;
-  max-width: 600px;
+  max-width: 700px;
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
 }
 
-/* Pewarnaan Baris */
+/* Pewarnaan Baris: belum diterima */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
 }
 
-:deep(.v-dialog) .v-card {
-  background-color: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* ══════════ DIALOG BERTEMA MERAH (v-dialog ter-teleport, variabel dipasang di card) ══════════ */
+.dlg-red {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+.dlg-red :deep(.v-card-title) {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%);
+  color: #ffffff;
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, watch } from "vue";
+import type { CSSProperties } from "vue";
 import { useRouter, onBeforeRouteLeave } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
@@ -10,7 +11,8 @@ import type { AxiosError } from "axios";
 import axios from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
 import { formatRupiah } from "@/utils/formatRupiah";
-import ExcelJS from "exceljs";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
 
 // Interface Header (Resize)
 interface DataTableHeader {
@@ -43,11 +45,15 @@ interface SetoranDetail {
   Keterangan: string;
 }
 
-interface SetoranExportRow {
-  "Tanggal Setoran"?: string | Date;
-  "Tgl Bayar"?: string | Date;
-  "Tgl Invoice"?: string | Date;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris pembayaran
+interface SetoranExportLine extends SetoranHeader {
+  TglBayar: string | null;
+  Invoice: string | null;
+  TglInvoice: string | null;
+  JatuhTempo: string | null; // sudah diformat dd/MM/yyyy dari server
+  NominalInvoice: number | null;
+  Bayar: number | null;
+  KeteranganDetail: string | null;
 }
 
 interface CabangItem {
@@ -167,6 +173,33 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
+// --- Sticky header untuk kolom freeze (header kustom tidak menempel otomatis) ---
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
+
 // --- Logic Selected Row ---
 const handleRowClick = (_event: Event, { item }: { item: SetoranHeader }) => {
   selected.value = [item];
@@ -196,18 +229,24 @@ const fetchCabangList = async () => {
   }
 };
 
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
+  selected.value = [];
+  expanded.value = [];
+  details.value = {}; // cache detail lama tidak boleh ikut
   try {
     const response = await api.get("/setoran-bayar", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
-    selected.value = [];
-    expanded.value = [];
   } catch (error) {
+    if (seq !== fetchSeq) return;
     const axiosError = error as AxiosError<{ message: string }>;
     toast.error(axiosError.response?.data?.message || "Gagal mengambil data.");
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -264,373 +303,268 @@ const closeConfirmDialog = () => {
   isConfirmDialogVisible.value = false;
 };
 
-// --- 2. Fungsi Export Data (ExcelJS, mengikuti pola SoView.vue) ---
+// --- Fungsi Export Data ---
+type CellValue = string | number;
 
-const getSetoranRowBg = (item: SetoranHeader): string | undefined => {
-  if (item.Sisa !== 0) return "FFFFEBEE"; // merah muda — belum lunas
-  if (item.Otomatis === "YA") return "FFE3F2FD"; // biru muda — otomatis
-  return undefined;
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const numVal = (v: unknown): number => Number(v ?? 0) || 0;
+
+const fmtDate = (v: unknown): string => {
+  if (!v) return "";
+  try {
+    return format(parseISO(String(v)), "dd/MM/yyyy");
+  } catch {
+    return "";
+  }
+};
+
+const fmtDateTime = (v: unknown): string => {
+  if (!v) return "";
+  try {
+    return format(parseISO(String(v)), "dd/MM/yyyy HH:mm:ss");
+  } catch {
+    return "";
+  }
+};
+
+const formatDateIndo = (dateString: string | Date | null | undefined) => {
+  if (!dateString) return "";
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+};
+
+// Pengganti warna baris di halaman (merah = belum lunas, biru = otomatis)
+const statusLabel = (item: SetoranHeader): string => {
+  if (item.Sisa !== 0) return "Belum Lunas";
+  if (item.Otomatis === "YA") return "Otomatis";
+  return "";
+};
+
+interface HeaderColDef {
+  col: ExportColumn;
+  value: (item: SetoranHeader) => CellValue;
+}
+
+const HEADER_COLS: HeaderColDef[] = [
+  { col: { header: "Nomor", key: "Nomor", width: 20 }, value: (i) => txt(i.Nomor) },
+  {
+    col: { header: "Tanggal", key: "Tanggal", width: 13, align: "center" },
+    value: (i) => fmtDate(i.Tanggal),
+  },
+  {
+    col: { header: "Jenis Bayar", key: "JenisBayar", width: 14, align: "center" },
+    value: (i) => txt(i.JenisBayar),
+  },
+  {
+    col: { header: "Nominal", key: "Nominal", width: 16, numFmt: "#,##0", sum: true },
+    value: (i) => numVal(i.Nominal),
+  },
+  {
+    col: { header: "Dibayarkan", key: "diBayarkan", width: 16, numFmt: "#,##0", sum: true },
+    value: (i) => numVal(i.diBayarkan),
+  },
+  {
+    col: { header: "Sisa", key: "Sisa", width: 16, numFmt: "#,##0", sum: true },
+    value: (i) => numVal(i.Sisa),
+  },
+  {
+    col: { header: "Status", key: "Status", width: 14, align: "center" },
+    value: (i) => statusLabel(i),
+  },
+  {
+    col: { header: "Posting", key: "Posting", width: 12, align: "center" },
+    value: (i) => txt(i.Posting),
+  },
+  { col: { header: "No SO", key: "NoSO", width: 18 }, value: (i) => txt(i.NoSO) },
+  {
+    col: { header: "Kd Cus", key: "KdCus", width: 12, align: "center" },
+    value: (i) => txt(i.KdCus),
+  },
+  { col: { header: "Customer", key: "Customer", width: 28 }, value: (i) => txt(i.Customer) },
+  {
+    col: { header: "Alamat", key: "Alamat", width: 35, wrap: true },
+    value: (i) => txt(i.Alamat),
+  },
+  { col: { header: "Kota", key: "Kota", width: 15 }, value: (i) => txt(i.Kota) },
+  { col: { header: "Telepon", key: "Telepon", width: 15 }, value: (i) => txt(i.Telepon) },
+  {
+    col: { header: "Akun", key: "Akun", width: 12, align: "center" },
+    value: (i) => txt(i.Akun),
+  },
+  {
+    col: { header: "No Rekening", key: "NoRekening", width: 16 },
+    value: (i) => txt(i.NoRekening),
+  },
+  { col: { header: "Nama Bank", key: "NamaBank", width: 22 }, value: (i) => txt(i.NamaBank) },
+  {
+    col: { header: "Tgl Transfer", key: "TglTransfer", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglTransfer),
+  },
+  { col: { header: "No Giro", key: "NoGiro", width: 15 }, value: (i) => txt(i.NoGiro) },
+  {
+    col: { header: "Tgl Giro", key: "TglGiro", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglGiro),
+  },
+  {
+    col: { header: "Jatuh Tempo", key: "TglJatuhTempo", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglJatuhTempo),
+  },
+  {
+    col: { header: "Keterangan", key: "Keterangan", width: 30, wrap: true },
+    value: (i) => txt(i.Keterangan),
+  },
+  {
+    col: { header: "Otomatis", key: "Otomatis", width: 10, align: "center" },
+    value: (i) => (i.Otomatis === "YA" ? "YA" : ""),
+  },
+  {
+    col: { header: "Closing", key: "Closing", width: 10, align: "center" },
+    value: (i) => (i.Closing === "Y" ? "YA" : ""),
+  },
+  {
+    col: { header: "User Create", key: "UserCreate", width: 14, align: "center" },
+    value: (i) => txt(i.UserCreate),
+  },
+  {
+    col: { header: "Date Create", key: "DateCreate", width: 19, align: "center" },
+    value: (i) => fmtDateTime(i.DateCreate),
+  },
+  {
+    col: { header: "User Modified", key: "UserModified", width: 14, align: "center" },
+    value: (i) => txt(i.UserModified),
+  },
+  {
+    col: { header: "Date Modified", key: "DateModified", width: 19, align: "center" },
+    value: (i) => fmtDateTime(i.DateModified),
+  },
+];
+
+// Kolom header yang ikut di export detail (ditulis sekali per dokumen)
+const DETAIL_HEADER_KEYS = [
+  "Nomor",
+  "Tanggal",
+  "JenisBayar",
+  "Nominal",
+  "diBayarkan",
+  "Sisa",
+  "Status",
+  "NoSO",
+  "Customer",
+  "Keterangan",
+];
+
+const buildSubtitle = (): string => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  const cari = filters.search ? `   |   Pencarian : ${filters.search}` : "";
+  return `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang : ${cabangLabel}${cari}`;
 };
 
 const exportHeaderData = async () => {
-  const currentList = masterData.value as SetoranHeader[];
-  if (currentList.length === 0) {
+  if (masterData.value.length === 0) {
     toast.warning("Tidak ada data header untuk diekspor.");
     return;
   }
 
-  toast.info("Menyiapkan file export header...");
-
   try {
-    const ExcelJS = (await import("exceljs")).default;
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet("Setoran Header");
-
-    const borderThin: Partial<ExcelJS.Borders> = {
-      top: { style: "thin" },
-      left: { style: "thin" },
-      bottom: { style: "thin" },
-      right: { style: "thin" },
-    };
-
-    const cols = [
-      { header: "Nomor", key: "Nomor", width: 20, align: "left" as const },
-      {
-        header: "Tanggal",
-        key: "Tanggal",
-        width: 13,
-        align: "center" as const,
-        dateFmt: "date" as const,
-      },
-      { header: "Jenis Bayar", key: "JenisBayar", width: 14, align: "center" as const },
-      { header: "Nominal", key: "Nominal", width: 16, align: "right" as const, fmt: "#,##0" },
-      { header: "Dibayarkan", key: "diBayarkan", width: 16, align: "right" as const, fmt: "#,##0" },
-      { header: "Sisa", key: "Sisa", width: 16, align: "right" as const, fmt: "#,##0" },
-      { header: "Posting", key: "Posting", width: 12, align: "center" as const },
-      { header: "No SO", key: "NoSO", width: 18, align: "left" as const },
-      { header: "Kd Cus", key: "KdCus", width: 12, align: "center" as const },
-      { header: "Customer", key: "Customer", width: 25, align: "left" as const },
-      { header: "Alamat", key: "Alamat", width: 35, align: "left" as const },
-      { header: "Kota", key: "Kota", width: 15, align: "left" as const },
-      { header: "Telepon", key: "Telepon", width: 15, align: "left" as const },
-      { header: "Akun", key: "Akun", width: 12, align: "center" as const },
-      { header: "No Rekening", key: "NoRekening", width: 15, align: "left" as const },
-      { header: "Nama Bank", key: "NamaBank", width: 22, align: "left" as const },
-      {
-        header: "Tgl Transfer",
-        key: "TglTransfer",
-        width: 13,
-        align: "center" as const,
-        dateFmt: "date" as const,
-      },
-      { header: "No Giro", key: "NoGiro", width: 15, align: "left" as const },
-      {
-        header: "Tgl Giro",
-        key: "TglGiro",
-        width: 13,
-        align: "center" as const,
-        dateFmt: "date" as const,
-      },
-      {
-        header: "Jatuh Tempo",
-        key: "TglJatuhTempo",
-        width: 13,
-        align: "center" as const,
-        dateFmt: "date" as const,
-      },
-      { header: "Keterangan", key: "Keterangan", width: 30, align: "left" as const },
-      { header: "Otomatis", key: "Otomatis", width: 10, align: "center" as const },
-      { header: "Closing", key: "Closing", width: 10, align: "center" as const },
-      { header: "User Create", key: "UserCreate", width: 14, align: "center" as const },
-      {
-        header: "Date Create",
-        key: "DateCreate",
-        width: 18,
-        align: "center" as const,
-        dateFmt: "datetime" as const,
-      },
-      { header: "User Modified", key: "UserModified", width: 14, align: "center" as const },
-      {
-        header: "Date Modified",
-        key: "DateModified",
-        width: 18,
-        align: "center" as const,
-        dateFmt: "datetime" as const,
-      },
-    ];
-
-    sheet.columns = cols.map((c) => ({ width: c.width }));
-
-    // Header row
-    const headerRow = sheet.addRow(cols.map((c) => c.header));
-    headerRow.height = 22;
-    headerRow.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { bold: true, color: { argb: "FF0D47A1" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE3F2FD" } };
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.border = borderThin;
+    const rows = masterData.value.map((item) => {
+      const row: Record<string, CellValue> = {};
+      for (const def of HEADER_COLS) row[def.col.key] = def.value(item);
+      return row;
     });
 
-    currentList.forEach((item) => {
-      const rowBg = getSetoranRowBg(item);
-
-      const values = cols.map((c) => {
-        const raw = item[c.key as keyof SetoranHeader];
-        if (c.dateFmt === "date") {
-          if (!raw) return "-";
-          try {
-            return format(parseISO(String(raw)), "dd/MM/yyyy");
-          } catch {
-            return "-";
-          }
-        }
-        if (c.dateFmt === "datetime") {
-          if (!raw) return "-";
-          try {
-            return format(parseISO(String(raw)), "dd/MM/yyyy HH:mm:ss");
-          } catch {
-            return "-";
-          }
-        }
-        if (c.key === "Otomatis") return item.Otomatis === "YA" ? "YA" : "-";
-        if (c.key === "Closing") return item.Closing === "Y" ? "YA" : "-";
-        return (raw as string | number) ?? "";
-      });
-
-      const row = sheet.addRow(values);
-      row.eachCell({ includeEmpty: true }, (cell, colNum) => {
-        cell.border = borderThin;
-        cell.alignment = { horizontal: cols[colNum - 1]?.align ?? "left", vertical: "middle" };
-        if (cols[colNum - 1]?.fmt) cell.numFmt = cols[colNum - 1].fmt!;
-        if (rowBg) {
-          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBg } };
-        }
-      });
+    await buildStyledWorkbook({
+      sheetName: "Setoran Header",
+      title: "LAPORAN SETORAN PEMBAYARAN",
+      subtitle: buildSubtitle(),
+      columns: HEADER_COLS.map((d) => d.col),
+      rows,
+      filename: `Export_Setoran_Header_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
     });
-
-    sheet.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Export_Setoran_Header_${filters.startDate}_${filters.endDate}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("File Header berhasil diekspor.");
-  } catch (error) {
+    toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+  } catch (error: unknown) {
     console.error(error);
     toast.error("Gagal mengekspor data header.");
   }
 };
 
 const exportDetailData = async () => {
-  toast.info("Mengambil data detail dari server...");
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
 
   try {
-    const response = await api.get<SetoranExportRow[]>("/setoran-bayar/export-details", {
+    const response = await api.get<SetoranExportLine[]>("/setoran-bayar/export-details", {
       params: filters,
+      timeout: 180000,
     });
+    const lines = response.data;
 
-    const data = response.data;
-    if (!data?.length) {
+    if (!lines?.length) {
       toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
       return;
     }
 
-    toast.info("Membuat file Excel Detail...");
+    const headerDefs = HEADER_COLS.filter((d) => DETAIL_HEADER_KEYS.includes(d.col.key));
 
-    const ExcelJS = (await import("exceljs")).default;
-    const workbook = new ExcelJS.Workbook();
-
-    const borderThin: Partial<ExcelJS.Borders> = {
-      top: { style: "thin" },
-      left: { style: "thin" },
-      bottom: { style: "thin" },
-      right: { style: "thin" },
-    };
-    const borderMedium: Partial<ExcelJS.Borders> = {
-      top: { style: "medium" },
-      left: { style: "thin" },
-      bottom: { style: "medium" },
-      right: { style: "thin" },
-    };
-
-    // ── Sheet 1: Detail Flat ───────────────────────────
-    const sheet1 = workbook.addWorksheet("Setoran Detail");
-
-    type DetailRow = Record<string, string | number | null | undefined>;
-    const rows: DetailRow[] = data as DetailRow[];
-    const keys = Object.keys(rows[0]);
-
-    const getColDef = (key: string) => {
-      const k = key.toLowerCase();
-      if (k.includes("nomor")) return { width: 20, align: "left" as const };
-      if (k.includes("tanggal") || k.includes("tgl"))
-        return { width: 14, align: "center" as const };
-      if (k.includes("customer") || k.includes("nama"))
-        return { width: 26, align: "left" as const };
-      if (k.includes("invoice")) return { width: 18, align: "left" as const };
-      if (["bayar", "nominal"].some((s) => k.includes(s)))
-        return { width: 16, align: "right" as const, fmt: "#,##0" };
-      if (k.includes("keterangan")) return { width: 28, align: "left" as const };
-      return { width: 16, align: "left" as const };
-    };
-
-    sheet1.columns = keys.map((k) => ({ width: getColDef(k).width }));
-
-    const headerRow1 = sheet1.addRow(keys);
-    headerRow1.height = 22;
-    headerRow1.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { bold: true, color: { argb: "FF0D47A1" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE3F2FD" } };
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.border = borderThin;
-    });
-
-    // Kolom identitas (nomor setoran, tanggal, customer) hanya tampil di baris pertama per nomor
-    const nomorKey = keys.find((k) => k.toLowerCase().includes("nomor setoran")) ?? keys[0];
-    const identityKeys = new Set(
-      keys.filter((k) => {
-        const kl = k.toLowerCase();
-        return (
-          kl.includes("nomor setoran") || kl.includes("tanggal setoran") || kl.includes("customer")
-        );
-      })
-    );
-
-    const nomorColors: Record<string, string> = {};
-    let toggle = false;
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
     let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
 
-    rows.forEach((row) => {
-      const nomor = String(row[nomorKey] ?? "");
-      if (!(nomor in nomorColors)) {
-        nomorColors[nomor] = toggle ? "FFF3F8FD" : "FFFAFAFA";
-        toggle = !toggle;
+    const rows = lines.map((l) => {
+      const isFirst = l.Nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.Nomor;
       }
-      const isNewNomor = nomor !== prevNomor;
-      prevNomor = nomor;
+      groupIds.push(groupNo);
 
-      const values = keys.map((k) => {
-        if (identityKeys.has(k) && !isNewNomor) return "";
-        const v = row[k];
-        if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) {
-          try {
-            return format(parseISO(v), "dd/MM/yyyy");
-          } catch {
-            return v;
-          }
-        }
-        return v ?? "";
-      });
+      const row: Record<string, CellValue> = {};
+      for (const def of headerDefs) row[def.col.key] = isFirst ? def.value(l) : "";
 
-      const dataRow = sheet1.addRow(values);
-      dataRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
-        const colDef = getColDef(keys[colNum - 1] ?? "");
-        cell.border = {
-          left: { style: "thin" },
-          right: { style: "thin" },
-          bottom: { style: "thin" },
-          top: isNewNomor ? { style: "medium" } : { style: "thin" },
-        };
-        cell.alignment = { horizontal: colDef.align, vertical: "middle" };
-        if ("fmt" in colDef && colDef.fmt) cell.numFmt = colDef.fmt;
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: nomorColors[nomor] } };
-      });
+      row.TglBayar = fmtDate(l.TglBayar);
+      row.Invoice = txt(l.Invoice);
+      row.TglInvoice = fmtDate(l.TglInvoice);
+      row.JatuhTempo = txt(l.JatuhTempo); // sudah dd/MM/yyyy dari server
+      row.NominalInvoice = numVal(l.NominalInvoice);
+      row.Bayar = numVal(l.Bayar);
+      row.KeteranganDetail = txt(l.KeteranganDetail);
+      return row;
     });
 
-    // ── Sheet 2: Ringkasan per Nomor Setoran ───────────
-    const sheet2 = workbook.addWorksheet("Ringkasan per Nomor");
-
-    const sumCols = [
-      { header: "Nomor Setoran", width: 20, align: "left" as const },
-      { header: "Tanggal Setoran", width: 14, align: "center" as const },
-      { header: "Customer", width: 26, align: "left" as const },
-      { header: "Jumlah Baris", width: 13, align: "right" as const, fmt: "#,##0" },
-      { header: "Total Bayar", width: 18, align: "right" as const, fmt: "#,##0" },
+    const columns: ExportColumn[] = [
+      ...headerDefs.map((d) => d.col),
+      { header: "Tgl Bayar", key: "TglBayar", width: 13, align: "center" },
+      { header: "Invoice", key: "Invoice", width: 20 },
+      { header: "Tgl Invoice", key: "TglInvoice", width: 13, align: "center" },
+      { header: "Jatuh Tempo", key: "JatuhTempo", width: 13, align: "center" },
+      { header: "Nominal Invoice", key: "NominalInvoice", width: 16, numFmt: "#,##0" },
+      { header: "Bayar", key: "Bayar", width: 16, numFmt: "#,##0", sum: true },
+      { header: "Keterangan Detail", key: "KeteranganDetail", width: 30, wrap: true },
     ];
 
-    sheet2.columns = sumCols.map((c) => ({ width: c.width }));
-
-    const sumHeader = sheet2.addRow(sumCols.map((c) => c.header));
-    sumHeader.height = 22;
-    sumHeader.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { bold: true, color: { argb: "FF0D47A1" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE3F2FD" } };
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      cell.border = borderThin;
+    await buildStyledWorkbook({
+      sheetName: "Setoran Detail",
+      title: "LAPORAN DETAIL SETORAN PEMBAYARAN",
+      subtitle: buildSubtitle(),
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_Setoran_Detail_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
     });
-
-    const tglKey = keys.find((k) => k.toLowerCase() === "tanggal setoran") ?? "";
-    const customerKey = keys.find((k) => k.toLowerCase() === "customer") ?? "";
-    const bayarKey = keys.find((k) => k.toLowerCase() === "bayar") ?? "";
-
-    const grouped = new Map<string, { rows: DetailRow[]; totalBayar: number }>();
-    rows.forEach((row) => {
-      const nomor = String(row[nomorKey] ?? "");
-      if (!grouped.has(nomor)) grouped.set(nomor, { rows: [], totalBayar: 0 });
-      const grp = grouped.get(nomor)!;
-      grp.rows.push(row);
-      if (bayarKey) grp.totalBayar += Number(row[bayarKey] ?? 0);
-    });
-
-    let grandTotal = 0;
-    grouped.forEach((grp, nomor) => {
-      const first = grp.rows[0];
-      grandTotal += grp.totalBayar;
-      const tglVal = first[tglKey];
-      const tglStr =
-        typeof tglVal === "string" && /^\d{4}-\d{2}-\d{2}/.test(tglVal)
-          ? format(parseISO(tglVal), "dd/MM/yyyy")
-          : String(tglVal ?? "-");
-
-      const row = sheet2.addRow([
-        nomor,
-        tglStr,
-        first[customerKey] ?? "",
-        grp.rows.length,
-        grp.totalBayar,
-      ]);
-      row.eachCell({ includeEmpty: true }, (cell, i) => {
-        cell.border = borderThin;
-        cell.alignment = { horizontal: sumCols[i - 1]?.align ?? "left", vertical: "middle" };
-        if (sumCols[i - 1]?.fmt) cell.numFmt = sumCols[i - 1].fmt!;
-      });
-    });
-
-    const totalRowNum = sheet2.rowCount + 1;
-    const gtRow = sheet2.addRow(["GRAND TOTAL :", "", "", grouped.size, grandTotal]);
-    sheet2.mergeCells(`A${totalRowNum}:C${totalRowNum}`);
-    gtRow.height = 22;
-    gtRow.eachCell({ includeEmpty: true }, (cell, i) => {
-      cell.font = { bold: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F5F5" } };
-      cell.border = borderMedium;
-      cell.alignment = { horizontal: sumCols[i - 1]?.align ?? "right", vertical: "middle" };
-      if (sumCols[i - 1]?.fmt) cell.numFmt = sumCols[i - 1].fmt!;
-    });
-
-    sheet1.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
-    sheet2.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Export_Setoran_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("File Detail berhasil diekspor (2 sheet).");
-  } catch (error) {
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (error: unknown) {
     console.error(error);
-    toast.error("Gagal mengekspor data detail.");
+    const err = error as AxiosError<{ message?: string }>;
+    toast.error(err.response?.data?.message || "Gagal mengekspor data detail.");
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -731,14 +665,17 @@ onBeforeRouteLeave((to, from, next) => {
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
+        variant="flat"
+        class="btn-primary-red"
         prepend-icon="mdi-plus"
-        color="primary"
         @click="router.push({ name: 'SetoranBayarCreate' })"
         >Baru</v-btn
       >
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!canBeEdited"
         prepend-icon="mdi-pencil"
         @click="router.push({ name: 'SetoranBayarEdit', params: { nomor: selected[0].Nomor } })"
@@ -752,7 +689,8 @@ onBeforeRouteLeave((to, from, next) => {
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
-        color="green"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
         @click="printData"
         prepend-icon="mdi-printer"
@@ -761,7 +699,13 @@ onBeforeRouteLeave((to, from, next) => {
       </v-btn>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
@@ -815,7 +759,7 @@ onBeforeRouteLeave((to, from, next) => {
           hide-details
           variant="outlined"
           clearable
-          style="min-width: 250px"
+          class="search-field"
           prepend-inner-icon="mdi-magnify"
         />
         <v-spacer />
@@ -835,7 +779,7 @@ onBeforeRouteLeave((to, from, next) => {
           :loading="loading"
           item-value="Nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -851,6 +795,7 @@ onBeforeRouteLeave((to, from, next) => {
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -950,7 +895,7 @@ onBeforeRouteLeave((to, from, next) => {
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
                     <div
@@ -992,7 +937,7 @@ onBeforeRouteLeave((to, from, next) => {
     </div>
 
     <v-dialog v-model="isConfirmDialogVisible" max-width="400px" persistent>
-      <v-card>
+      <v-card class="dlg-red">
         <v-card-title class="text-h6 font-weight-bold">Konfirmasi Hapus</v-card-title>
         <v-card-text>{{ confirmDialogText }}</v-card-text>
         <v-card-actions>
@@ -1008,33 +953,69 @@ onBeforeRouteLeave((to, from, next) => {
 </template>
 
 <style scoped>
-/* --- Layout Full Height --- */
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  background-color: #9b1717 !important;
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
   padding: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
 }
-
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
 }
-
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon),
+.filter-section :deep(.v-field__prepend-inner .v-icon) {
+  color: #b71c1c !important;
 }
 
 .table-container {
@@ -1059,24 +1040,57 @@ onBeforeRouteLeave((to, from, next) => {
   overflow-y: auto !important;
 }
 
-.desktop-table :deep(table) {
+.desktop-table :deep(.v-table__wrapper table) {
   width: max-content;
   min-width: 100%;
 }
 
-/* --- Header Resize --- */
+/* Samakan padding td dengan th agar align rata kanan lurus */
+.desktop-table :deep(td) {
+  padding: 0 8px !important;
+}
+
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid
+   (tidak tembus saat scroll horizontal) */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* --- Header Resize (merah polos) --- */
 .resizable-header {
   position: relative;
 
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
 
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
 
   user-select: none;
@@ -1085,9 +1099,13 @@ onBeforeRouteLeave((to, from, next) => {
   text-overflow: ellipsis;
 }
 
-/* Samakan padding td dengan th agar align rata kanan lurus */
-.desktop-table :deep(td) {
-  padding: 0 8px !important;
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -1117,7 +1135,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgba(var(--v-theme-on-primary), 0.6);
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
 /* --- Detail Sticky --- */
@@ -1139,32 +1157,80 @@ onBeforeRouteLeave((to, from, next) => {
   box-sizing: border-box;
 }
 
+/* Total lebar kolom detail = 1040px, jadi wrapper harus lebih lebar agar tidak scroll */
 .detail-table-wrapper {
   width: 100%;
-  max-width: 900px;
+  max-width: 1100px;
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background-color: #c62828 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
 }
 
-/* Pewarnaan Baris */
+/* Pewarnaan Baris: belum lunas (merah) dan otomatis (biru eksplisit,
+   karena primary sudah di-override jadi merah) */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
 }
-
 :deep(td.text-blue) {
-  color: rgb(var(--v-theme-primary)) !important;
+  color: #1565c0 !important;
 }
 
-:deep(.v-dialog) .v-card {
-  background-color: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* ══════════ DIALOG BERTEMA MERAH (v-dialog ter-teleport, variabel dipasang di card) ══════════ */
+.dlg-red {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+.dlg-red :deep(.v-card-title) {
+  background-color: #b71c1c;
+  color: #ffffff;
 }
 </style>

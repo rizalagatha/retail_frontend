@@ -115,6 +115,30 @@ const resizingColumn = ref<DataTableHeader | null>(null);
 const startX = ref(0);
 const startWidth = ref(0);
 
+interface FixedColumnLike {
+  key?: string;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: string | number;
+}
+
+// Style sticky untuk <th> kolom freeze pada slot #headers custom.
+const fixedHeaderStyle = (cols: FixedColumnLike[], key: string): Record<string, string> => {
+  const col = cols.find((c) => c.key === key);
+  if (!col?.fixed) return {};
+
+  let left = col.fixedOffset;
+  if (typeof left !== "number") {
+    left = 0;
+    for (const c of cols) {
+      if (c.key === key) break;
+      if (c.fixed) left += Number(c.width) || 0;
+    }
+  }
+
+  return { position: "sticky", left: `${left}px`, zIndex: "4" };
+};
+
 const onResizeStart = (e: MouseEvent, column: DataTableHeader) => {
   e.preventDefault();
   e.stopPropagation();
@@ -145,21 +169,28 @@ const handleRowClick = (_event: Event, { item }: { item: KoreksiStokHeader }) =>
 };
 
 // --- Methods ---
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
   selected.value = [];
   expanded.value = [];
   try {
     const response = await api.get<KoreksiStokHeader[]>("/koreksi-stok", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
+
     masterData.value = response.data;
+    details.value = {}; // cache detail bisa basi setelah refresh / ACC
   } catch (error: unknown) {
+    if (seq !== fetchSeq) return;
     if (error instanceof AxiosError) {
       toast.error(error.response?.data?.message || "Gagal mengambil data.");
     } else {
       toast.error("Gagal mengambil data.");
     }
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -272,8 +303,7 @@ const formatDateIndo = (dateString: string | Date | null | undefined) => {
 const exportData = async (type: "header" | "detail") => {
   // === EXPORT HEADER ===
   if (type === "header") {
-    // Casting list.value ke Interface Header yang benar
-    const currentList = masterData.value as KoreksiStokHeader[];
+    const currentList = masterData.value;
 
     if (currentList.length === 0) {
       toast.warning("Tidak ada data header untuk diekspor.");
@@ -281,48 +311,51 @@ const exportData = async (type: "header" | "detail") => {
     }
 
     try {
-      toast.info("Membuat file Excel Header...");
-
-      // Mapping Header dengan Format Tanggal
-      const formattedHeader = currentList.map((item) => ({
-        ...item,
-        tanggal: item.tanggal ? formatDateIndo(item.tanggal) : "",
-        tglAcc: item.tglAcc ? formatDateIndo(item.tglAcc) : "",
+      // Kolom sama dengan yang tampil di halaman
+      const rows = currentList.map((item) => ({
+        Nomor: item.nomor,
+        Cabang: String(item.cabang ?? ""),
+        Tanggal: item.tanggal ? formatDateIndo(item.tanggal) : "",
+        Keterangan: item.keterangan ?? "",
+        "DiAcc Oleh": item.diAccOleh ?? "",
+        // Sudah berformat dd-MM-yyyy HH:mm:ss dari server; jangan di-parse ulang
+        "Tgl ACC": item.tglAcc ?? "",
+        Closing: item.closing === "Y" ? "Ya" : "Tidak",
       }));
 
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      worksheet["!cols"] = Object.keys(rows[0]).map((h) => ({ wch: Math.max(h.length + 5, 16) }));
+
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Koreksi Stok Header");
-      XLSX.writeFile(workbook, "Export_KoreksiStok_Header.xlsx");
-      toast.success("File Header berhasil dibuat.");
-    } catch (err: unknown) {
-      const error = err as AxiosError<{ message?: string }>;
-
-      toast.error(error.response?.data?.message || "Gagal membuat file Excel.");
+      XLSX.writeFile(
+        workbook,
+        `Export_KoreksiStok_Header_${filters.startDate}_${filters.endDate}.xlsx`
+      );
+      toast.success(`File Header berhasil dibuat (${rows.length} dokumen).`);
+    } catch (error) {
+      console.error(error);
+      toast.error("Gagal membuat file Excel.");
     }
 
     // === EXPORT DETAIL ===
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
+  } else {
+    const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
 
-      // Request API dengan Generic Type
-      // URL harus sesuai dengan route backend (perhatikan prefix /api/...)
+    try {
       const response = await api.get<KoreksiExportRow[]>("/koreksi-stok/export-details", {
         params: filters,
+        timeout: 180000, // data besar bisa lama
       });
 
-      const details = response.data;
+      const exportRows = response.data;
 
-      if (details.length === 0) {
+      if (exportRows.length === 0) {
         toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
         return;
       }
 
-      toast.info("Membuat file Excel Detail...");
-
-      // Mapping Detail dengan Format Tanggal
-      const formattedDetail = details.map((row) => ({
+      const formattedDetail = exportRows.map((row) => ({
         ...row,
         Tanggal: row.Tanggal ? formatDateIndo(row.Tanggal) : "",
       }));
@@ -333,33 +366,33 @@ const exportData = async (type: "header" | "detail") => {
         filters.endDate
       )}`;
       const tableHeaders = Object.keys(formattedDetail[0]);
-
-      // Konversi ke Array Values (Type Safe)
       const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
       const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
 
       const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      // Merge Judul
-      const merge = [
+      worksheet["!merges"] = [
         { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
         { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
       ];
-      worksheet["!merges"] = merge;
-
-      // Auto Width
-      const colWidths = tableHeaders.map((header) => ({ wch: header.length + 5 }));
-      worksheet["!cols"] = colWidths;
+      worksheet["!cols"] = tableHeaders.map((header) => ({ wch: header.length + 5 }));
 
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Koreksi Stok Detail");
-      XLSX.writeFile(workbook, "Export_KoreksiStok_Detail.xlsx");
-      toast.success("File Detail berhasil dibuat.");
+      XLSX.writeFile(
+        workbook,
+        `Export_KoreksiStok_Detail_${filters.startDate}_${filters.endDate}.xlsx`
+      );
+
+      const jmlDokumen = new Set(exportRows.map((r) => String(r["Nomor Koreksi"] ?? ""))).size;
+      toast.success(
+        `File Detail berhasil dibuat (${jmlDokumen} dokumen, ${exportRows.length} baris).`
+      );
     } catch (error) {
       let message = "Gagal mengekspor data detail.";
       if (error instanceof Error) message = error.message;
       toast.error(message);
+    } finally {
+      toast.dismiss(loadingToastId);
     }
   }
 };
@@ -379,14 +412,17 @@ watch(filters, fetchMasterData, { deep: true });
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
+        class="btn-primary-red"
+        variant="flat"
         prepend-icon="mdi-plus"
-        color="primary"
         @click="handleNew"
         >Baru</v-btn
       >
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-pencil"
         @click="handleEdit"
         :disabled="!canEdit"
@@ -409,7 +445,8 @@ watch(filters, fetchMasterData, { deep: true });
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
-        color="green"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
         prepend-icon="mdi-printer"
         @click="handlePrint"
@@ -418,7 +455,13 @@ watch(filters, fetchMasterData, { deep: true });
       </v-btn>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
@@ -456,6 +499,7 @@ watch(filters, fetchMasterData, { deep: true });
         <v-checkbox-btn
           v-model="filters.belumAccSaja"
           label="Tampilkan yang belum Acc saja"
+          color="red-darken-4"
           class="ms-4"
         />
         <v-spacer />
@@ -490,6 +534,7 @@ watch(filters, fetchMasterData, { deep: true });
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -537,7 +582,7 @@ watch(filters, fetchMasterData, { deep: true });
                 <v-chip v-if="item.closing === 'Y'" size="x-small" color="success">YA</v-chip>
               </template>
               <template v-else-if="header.key === 'cabang'">
-                <div class="text-caption font-weight-bold text-primary">
+                <div class="text-caption font-weight-bold text-red-darken-4">
                   {{ item.cabang }}
                 </div>
               </template>
@@ -586,7 +631,7 @@ watch(filters, fetchMasterData, { deep: true });
           <v-spacer></v-spacer>
           <v-btn text @click="dialogConfirm.show = false">Batal</v-btn>
           <v-btn
-            color="primary"
+            color="red-darken-4"
             variant="tonal"
             @click="
               dialogConfirm.onConfirm();
@@ -617,18 +662,24 @@ watch(filters, fetchMasterData, { deep: true });
   align-items: center;
   gap: 12px;
 
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, rgb(var(--v-theme-surface)) 100%);
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
 }
 
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
 }
 
 .table-container {
@@ -661,22 +712,24 @@ watch(filters, fetchMasterData, { deep: true });
 /* --- Header Resize --- */
 .resizable-header {
   position: relative;
-
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
-
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
-
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .header-content span,
+.resizable-header .v-icon {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -706,7 +759,7 @@ watch(filters, fetchMasterData, { deep: true });
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgb(var(--v-theme-on-primary));
+  border-right: 2px solid #ffd54f !important;
 }
 
 /* --- Detail Sticky --- */
@@ -730,21 +783,92 @@ watch(filters, fetchMasterData, { deep: true });
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 800px;
+  max-width: 1200px; /* total lebar kolom detail ±1120px */
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
 }
 
 /* Pewarnaan Baris */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
+}
+
+/* ══════════════ TOMBOL HEADER TEMA MERAH ══════════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════════ ROW STRIPE / HOVER MERAH ══════════════ */
+/* Overlay background-image supaya sel freeze tetap solid dan teks tidak tembus */
+.desktop-table :deep(tbody tr:nth-child(even) > td) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.02), rgba(183, 28, 28, 0.02));
+}
+.desktop-table :deep(tbody tr:hover > td) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.06), rgba(183, 28, 28, 0.06));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* ══════════════ PAGINATION FOOTER MERAH ══════════════ */
+.desktop-table :deep(.v-data-table-footer) {
+  padding: 8px 16px !important;
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon) {
+  background-color: rgba(183, 28, 28, 0.06);
+  border-radius: 8px !important;
+  min-width: 32px !important;
+  width: 32px;
+  height: 32px;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon .v-icon) {
+  color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover) {
+  background-color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover .v-icon) {
+  color: #ffffff !important;
+}
+.desktop-table :deep(.v-pagination .v-btn--active) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 }
 </style>

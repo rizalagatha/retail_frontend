@@ -39,6 +39,9 @@ interface MintaBarangHeader {
   TotalMinta?: number;
   TotalKirimSJ?: number;
   Kesesuaian?: number;
+  QtyMinta?: number;
+  QtyTerima?: number;
+  PctTerima?: number;
   Keterangan?: string;
   Otomatis?: "Y" | "N";
   Created?: string;
@@ -153,6 +156,9 @@ const headers = ref<DataTableHeader[]>([
   { title: "Terima SJ", key: "TerimaSJ", width: 110 },
   { title: "Tgl Terima", key: "TglTerima", width: 110 },
   { title: "Kesesuaian", key: "Kesesuaian", align: "center", width: 110 },
+  { title: "Qty Minta", key: "QtyMinta", align: "end", width: 100 },
+  { title: "Qty Terima", key: "QtyTerima", align: "end", width: 100 },
+  { title: "% Terima", key: "PctTerima", align: "center", width: 100 },
   { title: "Keterangan", key: "Keterangan", width: 300 },
   { title: "Otomatis", key: "Otomatis", align: "center", width: 100 },
   { title: "User", key: "Created", width: 120 },
@@ -183,6 +189,32 @@ const modalHeaders = [
 const resizingColumn = ref<DataTableHeader | null>(null);
 const startX = ref(0);
 const startWidth = ref(0);
+
+interface FixedColumnLike {
+  key?: string;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: string | number;
+}
+
+// Style sticky untuk <th> kolom freeze pada slot #headers custom.
+// Offset diambil dari Vuetify (fixedOffset) supaya persis sama dengan sel body.
+const fixedHeaderStyle = (cols: FixedColumnLike[], key: string): Record<string, string> => {
+  const col = cols.find((c) => c.key === key);
+  if (!col?.fixed) return {};
+
+  let left = col.fixedOffset;
+  if (typeof left !== "number") {
+    // Fallback: jumlahkan lebar kolom freeze sebelumnya
+    left = 0;
+    for (const c of cols) {
+      if (c.key === key) break;
+      if (c.fixed) left += Number(c.width) || 0;
+    }
+  }
+
+  return { position: "sticky", left: `${left}px`, zIndex: "4" };
+};
 
 const onResizeStart = (e: MouseEvent, column: DataTableHeader) => {
   e.preventDefault();
@@ -235,7 +267,10 @@ const fetchCabangList = async () => {
   }
 };
 
+let fetchSeq = 0;
+
 const fetchData = async () => {
+  const seq = ++fetchSeq;
   isLoading.value = true;
   try {
     const response = await api.get("/minta-barang", {
@@ -247,6 +282,8 @@ const fetchData = async () => {
         statusClosing: filters.statusClosing,
       },
     });
+
+    if (seq !== fetchSeq) return; // response lama, abaikan
 
     // Kalkulasi persentase di sini
     list.value = response.data.map((item: MintaBarangHeader) => {
@@ -260,10 +297,11 @@ const fetchData = async () => {
       };
     });
   } catch (err: unknown) {
+    if (seq !== fetchSeq) return;
     const error = err as AxiosError<{ message?: string }>;
     toast.error(error.response?.data?.message || "Gagal memuat data.");
   } finally {
-    isLoading.value = false;
+    if (seq === fetchSeq) isLoading.value = false;
   }
 };
 
@@ -411,6 +449,9 @@ const exportHeaderData = async () => {
       { header: "Terima SJ", key: "TerimaSJ", width: 20, align: "left" as const },
       { header: "Tgl Terima", key: "TglTerima", width: 13, align: "center" as const },
       { header: "Kesesuaian", key: "Kesesuaian", width: 13, align: "center" as const },
+      { header: "Qty Minta", key: "QtyMinta", width: 12, align: "right" as const },
+      { header: "Qty Terima", key: "QtyTerima", width: 12, align: "right" as const },
+      { header: "% Terima", key: "PctTerima", width: 12, align: "center" as const },
       { header: "Keterangan", key: "Keterangan", width: 30, align: "left" as const },
       { header: "Otomatis", key: "Otomatis", width: 12, align: "center" as const },
       { header: "User", key: "Created", width: 15, align: "center" as const },
@@ -440,6 +481,7 @@ const exportHeaderData = async () => {
         if (c.key === "Otomatis") return item.Otomatis === "Y" ? "Otomatis" : "Manual";
         if (c.key === "Closing") return item.Closing === "Y" ? "Closed" : "Open";
         if (c.key === "Kesesuaian") return item.NoSJ ? `${item.Kesesuaian}%` : "-";
+        if (c.key === "PctTerima") return item.NoSJ ? `${item.PctTerima}%` : "-";
 
         return (item[c.key as keyof MintaBarangHeader] as string | number) ?? "";
       });
@@ -472,7 +514,7 @@ const exportHeaderData = async () => {
     a.download = `Export_MintaBarang_Header_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("File Header berhasil diekspor.");
+    toast.success(`File Header berhasil diekspor (${list.value.length} dokumen).`);
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data header.");
@@ -480,12 +522,13 @@ const exportHeaderData = async () => {
 };
 
 const exportDetailData = async () => {
-  toast.info("Mengambil data detail dari server...");
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
   try {
-    // [FIX 1] Ganti any[] menjadi ExportDetailRow[]
     const response = await api.get<ExportDetailRow[]>("/minta-barang/export-details", {
       params: filters,
+      timeout: 180000, // 3 menit, jaga-jaga kalau instance api punya timeout pendek
     });
+    toast.dismiss(loadingToastId);
 
     if (!response.data?.length) return toast.warning("Tidak ada data detail untuk diekspor.");
 
@@ -616,8 +659,12 @@ const exportDetailData = async () => {
     a.download = `Export_MintaBarang_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("File Detail berhasil diekspor.");
+    const jmlDokumen = new Set(response.data.map((r) => String(r.Nomor ?? ""))).size;
+    toast.success(
+      `File Detail berhasil diekspor (${jmlDokumen} dokumen, ${response.data.length} baris).`
+    );
   } catch (error) {
+    toast.dismiss(loadingToastId);
     console.error(error);
     toast.error("Gagal mengekspor data detail.");
   }
@@ -652,20 +699,27 @@ watch(filters, () => fetchData(), { deep: true });
       <v-btn
         v-if="authStore.user?.cabang === 'KDC' && authStore.can(MENU_ID, 'insert')"
         size="small"
-        color="orange-darken-3"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-auto-fix"
         @click="openGenerateDialog"
         :loading="isGenerating"
       >
         Generate Automasi
       </v-btn>
-      <v-btn size="small" color="orange" @click="isReviewModalVisible = true">
+      <v-btn
+        size="small"
+        variant="tonal"
+        class="btn-header-action"
+        @click="isReviewModalVisible = true"
+      >
         Review Alokasi Otomatis ({{ pendingCount }})
       </v-btn>
       <v-btn
         v-if="canInsert"
         size="small"
-        color="primary"
+        class="btn-primary-red"
+        variant="flat"
         prepend-icon="mdi-plus"
         @click="handleNew"
         >Baru</v-btn
@@ -673,6 +727,8 @@ watch(filters, () => fetchData(), { deep: true });
       <v-btn
         v-if="canEdit"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
         prepend-icon="mdi-pencil"
         @click="editItem"
@@ -689,7 +745,13 @@ watch(filters, () => fetchData(), { deep: true });
       >
       <v-menu offset-y v-if="authStore.can(MENU_ID, 'view')">
         <template v-slot:activator="{ props }">
-          <v-btn color="teal" size="small" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export Data
           </v-btn>
         </template>
@@ -721,6 +783,7 @@ watch(filters, () => fetchData(), { deep: true });
         <span class="filter-label">Periode:</span>
         <v-text-field
           v-model="filters.startDate"
+          class="periode-field"
           type="date"
           density="compact"
           hide-details
@@ -729,6 +792,7 @@ watch(filters, () => fetchData(), { deep: true });
         <span class="mx-2">s/d</span>
         <v-text-field
           v-model="filters.endDate"
+          class="periode-field"
           type="date"
           density="compact"
           hide-details
@@ -741,6 +805,7 @@ watch(filters, () => fetchData(), { deep: true });
           item-title="nama"
           item-value="kode"
           density="compact"
+          class="cabang-select"
           hide-details
           variant="outlined"
         />
@@ -769,6 +834,7 @@ watch(filters, () => fetchData(), { deep: true });
           density="compact"
           hide-details
           variant="outlined"
+          class="cabang-select"
           style="max-width: 130px"
         />
 
@@ -823,6 +889,7 @@ watch(filters, () => fetchData(), { deep: true });
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -901,6 +968,40 @@ watch(filters, () => fetchData(), { deep: true });
                     </div>
                   </v-tooltip>
                 </div>
+              </template>
+
+              <template v-else-if="header.key === 'QtyMinta'">
+                {{ Number(item.QtyMinta ?? 0).toLocaleString("id-ID") }}
+              </template>
+
+              <template v-else-if="header.key === 'QtyTerima'">
+                <span v-if="!item.NoSJ" class="text-grey font-italic">-</span>
+                <span v-else>{{ Number(item.QtyTerima ?? 0).toLocaleString("id-ID") }}</span>
+              </template>
+
+              <template v-else-if="header.key === 'PctTerima'">
+                <span v-if="!item.NoSJ" class="text-grey font-italic">-</span>
+                <v-tooltip v-else location="top" open-delay="200">
+                  <template v-slot:activator="{ props }">
+                    <span
+                      v-bind="props"
+                      class="font-weight-bold cursor-pointer hover-underline"
+                      :class="
+                        (item.PctTerima ?? 0) >= 100
+                          ? 'text-success'
+                          : (item.PctTerima ?? 0) > 0
+                          ? 'text-orange-darken-3'
+                          : 'text-error'
+                      "
+                    >
+                      {{ item.PctTerima }}%
+                    </span>
+                  </template>
+                  <div class="text-caption">
+                    <div><strong>Diminta:</strong> {{ item.QtyMinta }} Pcs</div>
+                    <div><strong>Diterima:</strong> {{ item.QtyTerima }} Pcs</div>
+                  </div>
+                </v-tooltip>
               </template>
 
               <template v-else-if="header.key === 'Otomatis'">
@@ -993,11 +1094,11 @@ watch(filters, () => fetchData(), { deep: true });
 
     <v-dialog v-model="isReviewModalVisible" max-width="1100px" persistent scrollable>
       <v-card class="rounded-lg bg-grey-lighten-4">
-        <v-toolbar color="blue-darken-3" density="comfortable">
+        <v-toolbar color="red-darken-4" density="comfortable">
           <v-icon start class="ml-4">mdi-auto-fix</v-icon>
           <v-toolbar-title class="text-subtitle-1 font-weight-bold">
             Review Alokasi Otomatis
-            <v-chip class="ml-2" color="white" variant="flat" size="small" style="color: #1565c0">
+            <v-chip class="ml-2" color="white" variant="flat" size="small" style="color: #b71c1c">
               {{ pendingCount }} Item Menunggu
             </v-chip>
           </v-toolbar-title>
@@ -1036,9 +1137,7 @@ watch(filters, () => fetchData(), { deep: true });
               </template>
 
               <template #[`item.qty_alokasi`]="{ item }">
-                <div
-                  class="bg-blue-lighten-5 text-blue-darken-3 font-weight-black pa-1 rounded text-center"
-                >
+                <div class="alokasi-cell font-weight-black pa-1 rounded text-center">
                   {{ item.qty_alokasi }}
                 </div>
               </template>
@@ -1057,9 +1156,8 @@ watch(filters, () => fetchData(), { deep: true });
           </v-btn>
           <v-spacer />
           <v-btn
-            color="orange-darken-3"
+            class="btn-primary-red font-weight-bold text-none px-6"
             variant="flat"
-            class="font-weight-bold text-none px-6"
             :disabled="selectedPending.length === 0"
             @click="proceedToCreate"
           >
@@ -1089,16 +1187,6 @@ watch(filters, () => fetchData(), { deep: true });
 
   background-color: rgb(var(--v-theme-surface));
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-}
-
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
-}
-
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
 }
 
 .table-container {
@@ -1131,22 +1219,29 @@ watch(filters, () => fetchData(), { deep: true });
 /* --- Header Resize --- */
 .resizable-header {
   position: relative;
-
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
-
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
-
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .header-content span,
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizer:hover,
+.resizable-header:hover .resizer {
+  border-right: 2px solid #ffd54f !important;
 }
 
 .header-content {
@@ -1174,11 +1269,6 @@ watch(filters, () => fetchData(), { deep: true });
   z-index: 10;
 }
 
-.resizer:hover,
-.resizable-header:hover .resizer {
-  border-right: 2px solid rgb(var(--v-theme-on-primary));
-}
-
 /* --- Detail Sticky --- */
 .detail-container {
   position: sticky;
@@ -1200,7 +1290,7 @@ watch(filters, () => fetchData(), { deep: true });
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 800px;
+  max-width: 1100px; /* total lebar kolom detail ±1000px */
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
@@ -1217,9 +1307,17 @@ watch(filters, () => fetchData(), { deep: true });
   color: rgb(var(--v-theme-primary)) !important;
 }
 
+.detail-table-wrapper {
+  border-left: 3px solid #b71c1c !important;
+}
+
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
 }
 
 /* --- Aturan Layout Legend --- */
@@ -1290,9 +1388,8 @@ watch(filters, () => fetchData(), { deep: true });
   background-color: #f5f5f5 !important;
 }
 
-/* Ubah warna baris yang di-ceklis (selected) */
 .review-table :deep(tbody tr.v-data-table__selected) {
-  background-color: #e3f2fd !important; /* Warna biru muda */
+  background-color: rgba(183, 28, 28, 0.08) !important;
 }
 
 .review-table :deep(th) {
@@ -1306,5 +1403,109 @@ watch(filters, () => fetchData(), { deep: true });
   text-decoration: underline;
   text-decoration-style: dashed;
   text-underline-offset: 3px;
+}
+
+/* ══════════════ TOMBOL HEADER TEMA MERAH ══════════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════════ FILTER SECTION AKSEN MERAH ══════════════ */
+.filter-section {
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15) !important;
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+
+.filter-section .cabang-select :deep(.v-field),
+.filter-section .periode-field :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+
+.filter-section .cabang-select :deep(.v-field__outline),
+.filter-section .periode-field :deep(.v-field__outline) {
+  display: none !important;
+}
+
+.filter-section .cabang-select :deep(.v-field--focused),
+.filter-section .periode-field :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+.filter-section .cabang-select :deep(.v-select__menu-icon) {
+  color: #b71c1c !important;
+  opacity: 0.8 !important;
+}
+
+/* ══════════════ ROW HOVER / STRIPE MERAH ══════════════ */
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+
+/* ══════════════ PAGINATION FOOTER MERAH ══════════════ */
+.desktop-table :deep(.v-data-table-footer) {
+  padding: 8px 16px !important;
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon) {
+  background-color: rgba(183, 28, 28, 0.06);
+  border-radius: 8px !important;
+  min-width: 32px !important;
+  width: 32px;
+  height: 32px;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon .v-icon) {
+  color: #b71c1c;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover) {
+  background-color: #b71c1c;
+}
+
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover .v-icon) {
+  color: #ffffff !important;
+}
+
+.desktop-table :deep(.v-pagination .v-btn--active) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* ══════════════ MODAL REVIEW ALOKASI ══════════════ */
+.alokasi-cell {
+  background-color: rgba(183, 28, 28, 0.08);
+  color: #b71c1c;
 }
 </style>

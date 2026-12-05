@@ -554,6 +554,7 @@ const exportData = async (type: "header" | "detail") => {
   }
 
   toast.info(`Menyiapkan export ${type}...`);
+  let ringkasan = "";
 
   try {
     const ExcelJS = (await import("exceljs")).default;
@@ -597,6 +598,7 @@ const exportData = async (type: "header" | "detail") => {
     // ══════════════════════════════════════════════════════
     if (type === "header") {
       const sheet = workbook.addWorksheet("SO DTF Header");
+      ringkasan = `${targetData.length} SO DTF`;
 
       const cols = [
         { header: "Nomor", key: "Nomor", width: 20, align: "left" as const },
@@ -701,18 +703,25 @@ const exportData = async (type: "header" | "detail") => {
       const daftarNomor = targetData.map((item) => item.Nomor);
       toast.info("Sedang mengambil data detail...");
 
-      const response = await api.post("/so-dtf/export-detail", { nomors: daftarNomor });
+      type DetailRow = Record<string, string | number | null>;
+      const detailData: DetailRow[] = [];
+      const CHUNK_NOMOR = 500;
 
-      if (!response.data?.length) {
+      // Dipecah per 500 nomor supaya body request dan klausa IN tidak membengkak
+      for (let i = 0; i < daftarNomor.length; i += CHUNK_NOMOR) {
+        const response = await api.post("/so-dtf/export-detail", {
+          nomors: daftarNomor.slice(i, i + CHUNK_NOMOR),
+        });
+        detailData.push(...(response.data as DetailRow[]));
+      }
+
+      if (detailData.length === 0) {
         toast.warning("Tidak ada data detail ditemukan.");
         return;
       }
 
       // ── Sheet 1: Detail Flat ───────────────────────────
       const sheet1 = workbook.addWorksheet("Detail SO DTF");
-
-      type DetailRow = Record<string, string | number | null>;
-      const detailData: DetailRow[] = response.data;
 
       const cols = [
         { header: "Nomor", key: "Nomor", width: 20, align: "left" as const },
@@ -873,6 +882,7 @@ const exportData = async (type: "header" | "detail") => {
 
       sheet1.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
       sheet2.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
+      ringkasan = `${grouped.size} SO DTF, ${detailData.length} baris`;
     }
 
     // ── Download ───────────────────────────────────────────
@@ -889,7 +899,7 @@ const exportData = async (type: "header" | "detail") => {
         : `Export_SODtf_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`Export ${type} berhasil!`);
+    toast.success(`Export ${type} berhasil (${ringkasan}).`);
   } catch (error) {
     console.error("Error Export:", error);
     toast.error("Gagal mengekspor data.");
@@ -982,9 +992,6 @@ watch(
   () => {
     if (isMounted.value) {
       saveStateToSession(); // Simpan state saat filter berubah
-
-      // Jangan fetch kalau user sedang ngetik (karena ada delay dari watcher lain)
-      if (selectedFilterField.value && filterSearchValue.value) return;
 
       if (fetchTimeout.value) clearTimeout(fetchTimeout.value);
       fetchTimeout.value = window.setTimeout(() => {

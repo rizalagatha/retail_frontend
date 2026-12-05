@@ -135,13 +135,13 @@ const loadItems = async (opts: { page: number; itemsPerPage: number }) => {
 
       totalItems.value = response.data.total || 0;
     }
-    totalItems.value = response.data.total || 0;
   } catch (error) {
+    if (currentRequestId !== requestId.value) return; // error dari request lama jangan menimpa hasil terbaru
     console.error("Gagal memuat data produk:", error);
     items.value = [];
     totalItems.value = 0;
   } finally {
-    loading.value = false;
+    if (currentRequestId === requestId.value) loading.value = false;
   }
 };
 
@@ -230,13 +230,16 @@ watch(search, () => {
 <template>
   <v-dialog :model-value="true" @update:modelValue="$emit('close')" max-width="1200px" persistent>
     <v-card class="dialog-card d-flex flex-column" style="height: 80vh">
-      <v-toolbar color="primary" density="compact">
-        <v-toolbar-title class="text-subtitle-1">Bantuan - Pilih Produk</v-toolbar-title>
+      <v-toolbar density="compact" class="modal-toolbar">
+        <v-icon icon="mdi-package-variant-closed" class="ms-2 me-1" size="20"></v-icon>
+        <v-toolbar-title class="text-subtitle-1 font-weight-bold"
+          >Bantuan - Pilih Produk</v-toolbar-title
+        >
         <v-spacer></v-spacer>
         <v-btn icon="mdi-close" @click="$emit('close')" variant="text" size="small"></v-btn>
       </v-toolbar>
 
-      <v-card-text class="pa-4 d-flex flex-column flex-grow-1">
+      <v-card-text class="pa-4 d-flex flex-column flex-grow-1 modal-body">
         <form @submit.prevent="handleEnterKey" class="mb-4 flex-shrink-0">
           <v-text-field
             v-model="search"
@@ -247,6 +250,7 @@ watch(search, () => {
             clearable
             hide-details
             autofocus
+            class="search-input"
           ></v-text-field>
         </form>
         <v-data-table-server
@@ -284,9 +288,14 @@ watch(search, () => {
             <span :class="item.stok <= 0 ? 'text-red' : 'text-green'">{{ item.stok }}</span>
           </template>
           <template #item="{ item }">
-            <tr style="cursor: pointer" @click="multi ? toggleMulti(item) : selectAndClose(item)">
+            <tr
+              style="cursor: pointer"
+              @click="multi ? toggleMulti(item) : selectAndClose(item)"
+            ></tr>
+            <tr class="product-row" @click="multi ? toggleMulti(item) : selectAndClose(item)">
               <td v-if="multi" @click.stop>
                 <v-checkbox-btn
+                  color="red-darken-4"
                   :model-value="selected.some((s) => s.barcode === item.barcode)"
                   @update:model-value="() => toggleMulti(item)"
                 />
@@ -319,7 +328,8 @@ watch(search, () => {
           <v-btn size="small" @click="$emit('close')">Batal</v-btn>
           <v-btn
             size="small"
-            color="primary"
+            variant="flat"
+            class="btn-primary-red"
             @click="selectAndClose(null)"
             :disabled="selected.length === 0"
           >
@@ -333,12 +343,160 @@ watch(search, () => {
 
 <style scoped>
 .dialog-card {
-  display: flex;
-  flex-direction: column;
+  font-size: 12px;
+  border-radius: 12px;
+  overflow: hidden;
 }
 
-/* Memastikan tabel mengisi sisa ruang */
-:deep(.v-table__wrapper) {
-  height: 100%;
+/* Toolbar merah polos */
+.modal-toolbar {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+.modal-toolbar :deep(.v-toolbar-title),
+.modal-toolbar :deep(.v-btn),
+.modal-toolbar :deep(.v-icon) {
+  color: #ffffff !important;
+}
+
+/* Body: tabel mengisi sisa ruang, footer paging tetap terlihat */
+.modal-body {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Search field */
+.search-input :deep(.v-field) {
+  border-radius: 8px;
+}
+.search-input :deep(.v-field--focused .v-field__outline) {
+  color: #b71c1c !important;
+}
+.search-input :deep(.v-field--focused .v-label) {
+  color: #b71c1c !important;
+}
+.search-input :deep(.v-icon) {
+  color: rgba(183, 28, 28, 0.7);
+}
+
+/* Tabel */
+.desktop-table {
+  font-size: 11px;
+  min-height: 0;
+}
+
+/* Wrapper yang scroll (bukan height:100%), header fixed tetap menempel */
+.desktop-table :deep(.v-table__wrapper) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.desktop-table :deep(td),
+.desktop-table :deep(th) {
+  padding: 0 8px !important;
+  height: 28px !important;
+}
+
+.desktop-table :deep(thead tr th) {
+  background-color: #c62828 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 10.5px !important;
+  border-bottom: none !important;
+}
+/* Checkbox "pilih semua" (mode multi) putih di atas header merah */
+.desktop-table :deep(thead tr th .v-icon),
+.desktop-table :deep(thead tr th .v-selection-control) {
+  color: #ffffff !important;
+}
+
+/* Baris */
+.product-row {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background-color: rgba(183, 28, 28, 0.02);
+}
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+}
+.desktop-table :deep(tbody tr:active) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+/* Loading bar tabel */
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+
+/* Tombol utama footer */
+.btn-primary-red {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  background-color: #9b1717 !important;
+}
+
+/* Footer pagination */
+.desktop-table :deep(.v-data-table-footer) {
+  display: flex;
+  align-items: center;
+  padding: 10px 16px !important;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  font-size: 12px;
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page) {
+  margin-right: auto;
+  gap: 8px;
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-select) {
+  max-width: 92px;
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field__input) {
+  padding-right: 4px;
+  min-width: 0;
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.v-data-table-footer__info) {
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.65);
+  margin: 0 16px;
+}
+.desktop-table :deep(.v-data-table-footer__pagination) {
+  gap: 4px;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon) {
+  background-color: rgba(183, 28, 28, 0.06);
+  border-radius: 8px !important;
+  min-width: 32px !important;
+  width: 32px;
+  height: 32px;
+  transition: all 0.15s ease;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon .v-icon) {
+  color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover) {
+  background-color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover .v-icon) {
+  color: #ffffff !important;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon.v-btn--disabled) {
+  background-color: rgba(0, 0, 0, 0.03);
+  opacity: 0.4;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon.v-btn--disabled .v-icon) {
+  color: rgba(0, 0, 0, 0.3);
 }
 </style>

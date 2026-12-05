@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch } from "vue";
+import { ref, reactive, onMounted, computed, watch, type CSSProperties } from "vue";
 import { useRouter } from "vue-router";
 import api from "@/services/api";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
-import { format, subDays } from "date-fns";
+import { format, subDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import ProductSearchModal from "@/components/lookup/ProductSearchModal.vue";
 import AppDataTable from "@/components/AppDataTable.vue";
-import * as XLSX from "xlsx";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
 import { AxiosError } from "axios";
 import QRCode from "qrcode";
 import axios from "axios";
@@ -34,6 +35,7 @@ interface PackingListHeader {
   NoMinta: string;
   TglMinta: string;
   Status: string;
+  NoTerima: string;
   NoSJFinal: string;
   Keterangan: string;
   Usr: string;
@@ -45,6 +47,14 @@ interface PackingListDetail {
   Nama: string;
   Ukuran: string;
   Jumlah: number;
+}
+
+// Baris export detail = kolom header + satu baris barang
+interface PackingListExportLine extends PackingListHeader {
+  Kode: string;
+  NamaBarang: string | null;
+  Ukuran: string | null;
+  Jumlah: number | null;
 }
 
 interface Product {
@@ -275,6 +285,33 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
+// --- Sticky header untuk kolom freeze (header kustom tidak menempel otomatis) ---
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
+
 // --- Logic Selection ---
 const handleRowClick = (_event: Event, { item }: { item: PackingListHeader }) => {
   const index = selected.value.findIndex((i) => i.Nomor === item.Nomor);
@@ -292,20 +329,28 @@ const formatNumber = (val: number | string) => {
   return Number(val).toLocaleString("id-ID");
 };
 
+// Pesan error dari server (message), fallback bila tidak ada
+const apiMessage = (error: unknown, fallback: string): string =>
+  (axios.isAxiosError<{ message?: string }>(error) && error.response?.data?.message) || fallback;
+
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
   masterData.value = [];
   selected.value = [];
   expanded.value = [];
+  details.value = {}; // cache detail lama tidak boleh ikut
   try {
-    const response = await api.get("/packing-list", { params: filters });
+    const response = await api.get<PackingListHeader[]>("/packing-list", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
   } catch (error: unknown) {
-    let msg = "Gagal mengambil data.";
-    if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
-    toast.error(msg);
+    if (seq !== fetchSeq) return;
+    toast.error(apiMessage(error, "Gagal mengambil data."));
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -330,14 +375,14 @@ const loadDetails = async (newlyExpandedItems: PackingListHeader[]) => {
   );
   if (!itemToLoad) return;
 
+  const seq = fetchSeq;
   const nomorToLoad = itemToLoad.Nomor;
   loadingDetails.value.add(nomorToLoad);
   try {
-    const response = await api.get(`/packing-list/${nomorToLoad}`);
-    details.value[nomorToLoad] = response.data;
-  } catch {
-    toast.error(`Gagal memuat detail untuk ${nomorToLoad}`);
-    details.value[nomorToLoad] = [];
+    const response = await api.get<PackingListDetail[]>(`/packing-list/${nomorToLoad}`);
+    if (seq === fetchSeq) details.value[nomorToLoad] = response.data; // abaikan jika data sudah dimuat ulang
+  } catch (error: unknown) {
+    toast.error(apiMessage(error, `Gagal memuat detail untuk ${nomorToLoad}`));
   } finally {
     loadingDetails.value.delete(nomorToLoad);
   }
@@ -348,7 +393,7 @@ const handleNew = () => router.push({ name: "PackingListCreate" });
 
 const handleEdit = () => {
   if (!selectedRow.value) return;
-  if (selectedRow.value.Status === "C" || selectedRow.value.Status === "SENT") {
+  if (selectedRow.value.Status !== "OPEN") {
     return toast.warning("Packing List sudah diproses menjadi Surat Jalan. Tidak bisa diubah.");
   }
   router.push({ name: "PackingListEdit", params: { nomor: selectedRow.value.Nomor } });
@@ -356,7 +401,7 @@ const handleEdit = () => {
 
 const showDeleteConfirmation = () => {
   if (!selectedRow.value) return;
-  if (selectedRow.value.Status === "C" || selectedRow.value.Status === "SENT") {
+  if (selectedRow.value.Status !== "OPEN") {
     return toast.warning("Packing List sudah diproses menjadi Surat Jalan. Tidak bisa dihapus.");
   }
   confirmAction.value = executeDelete;
@@ -523,31 +568,6 @@ const triggerLabelPrint = async (
   }, 500);
 };
 
-const exportData = async (type: "header" | "detail") => {
-  if (type === "header") {
-    if (masterData.value.length === 0) return toast.warning("Tidak ada data header.");
-    try {
-      const worksheet = XLSX.utils.json_to_sheet(masterData.value);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "PL Header");
-      XLSX.writeFile(workbook, "Export_Packing_List_Header.xlsx");
-    } catch {
-      toast.error("Gagal membuat file Excel.");
-    }
-  } else if (type === "detail") {
-    try {
-      const response = await api.get("/packing-list/export-details", { params: filters });
-      if (response.data.length === 0) return toast.warning("Tidak ada data detail.");
-      const worksheet = XLSX.utils.json_to_sheet(response.data);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "PL Detail");
-      XLSX.writeFile(workbook, "Export_Packing_List_Detail.xlsx");
-    } catch {
-      toast.error("Gagal mengekspor data detail.");
-    }
-  }
-};
-
 const onProductSelected = (products: Product[]) => {
   if (products.length > 0) {
     filters.kodeBarang = products[0].kode;
@@ -582,6 +602,215 @@ const rowProps = (data: { item: PackingListHeader }) => {
     textColor = "";
   }
   return { class: textColor };
+};
+
+// --- Fungsi Export Data ---
+type CellValue = string | number;
+
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const numVal = (v: unknown): number => Number(v ?? 0) || 0;
+// Placeholder "-" dari server tidak ikut ke Excel
+const blankDash = (v: unknown): string => (txt(v) === "-" ? "" : txt(v));
+
+const fmtDate = (v: unknown): string => {
+  if (!v) return "";
+  try {
+    return format(parseISO(String(v)), "dd/MM/yyyy");
+  } catch {
+    return "";
+  }
+};
+
+const formatDateIndo = (dateString: string | Date | null | undefined) => {
+  if (!dateString) return "";
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+};
+
+interface HeaderColDef {
+  col: ExportColumn;
+  value: (item: PackingListHeader) => CellValue;
+}
+
+const HEADER_COLS: HeaderColDef[] = [
+  { col: { header: "No. Packing List", key: "Nomor", width: 22 }, value: (i) => txt(i.Nomor) },
+  {
+    col: { header: "Asal", key: "Cabang_Asal", width: 9, align: "center" },
+    value: (i) => txt(i.Cabang_Asal),
+  },
+  {
+    col: { header: "Tanggal", key: "Tanggal", width: 13, align: "center" },
+    value: (i) => fmtDate(i.Tanggal),
+  },
+  {
+    col: { header: "Store", key: "Store", width: 9, align: "center" },
+    value: (i) => txt(i.Store),
+  },
+  { col: { header: "Nama Store", key: "Nama_Store", width: 26 }, value: (i) => txt(i.Nama_Store) },
+  { col: { header: "No. Minta", key: "NoMinta", width: 18 }, value: (i) => txt(i.NoMinta) },
+  {
+    col: { header: "Tgl Minta", key: "TglMinta", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglMinta),
+  },
+  {
+    col: { header: "Status", key: "Status", width: 14, align: "center" },
+    value: (i) => getStatusText(i.Status),
+  },
+  {
+    col: { header: "No. Terima", key: "NoTerima", width: 20 },
+    value: (i) => blankDash(i.NoTerima),
+  },
+  {
+    col: { header: "No. SJ Final", key: "NoSJFinal", width: 20 },
+    value: (i) => blankDash(i.NoSJFinal),
+  },
+  {
+    col: { header: "Keterangan", key: "Keterangan", width: 32, wrap: true },
+    value: (i) => txt(i.Keterangan),
+  },
+  {
+    col: { header: "User", key: "Usr", width: 12, align: "center" },
+    value: (i) => txt(i.Usr),
+  },
+];
+
+// Kolom dokumen yang ikut di export detail (ditulis sekali per dokumen)
+const DETAIL_HEADER_KEYS = [
+  "Nomor",
+  "Tanggal",
+  "Cabang_Asal",
+  "Store",
+  "Nama_Store",
+  "NoMinta",
+  "Status",
+  "NoSJFinal",
+];
+
+const buildSubtitle = (): string => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  const barang = filters.kodeBarang
+    ? `   |   Barang : ${filters.kodeBarang}${filters.namaBarang ? ` - ${filters.namaBarang}` : ""}`
+    : "";
+  // Filter kolom (ikon corong) ikut membentuk isi halaman, jadi dicatat di export
+  const kolom = masterHeaders.value.filter((h) => isFilterActive(h.key)).map((h) => h.title);
+  const kolomText = kolom.length ? `   |   Filter kolom : ${kolom.join(", ")}` : "";
+
+  return `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang Tujuan : ${cabangLabel}${barang}${kolomText}`;
+};
+
+const exportHeaderData = async () => {
+  if (loading.value) {
+    toast.warning("Data sedang dimuat, coba lagi sebentar.");
+    return;
+  }
+  // filteredList = persis yang tampil di tabel (filter server + filter kolom)
+  const source = filteredList.value;
+  if (source.length === 0) {
+    toast.warning("Tidak ada data header untuk diekspor.");
+    return;
+  }
+
+  try {
+    const rows = source.map((item) => {
+      const row: Record<string, CellValue> = {};
+      for (const def of HEADER_COLS) row[def.col.key] = def.value(item);
+      return row;
+    });
+
+    await buildStyledWorkbook({
+      sheetName: "PL Header",
+      title: "LAPORAN PACKING LIST / PRA-SJ",
+      subtitle: buildSubtitle(),
+      columns: HEADER_COLS.map((d) => d.col),
+      rows,
+      filename: `Export_PackingList_Header_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error("Gagal membuat file Excel.");
+  }
+};
+
+const exportDetailData = async () => {
+  if (loading.value) {
+    toast.warning("Data sedang dimuat, coba lagi sebentar.");
+    return;
+  }
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
+
+  try {
+    const response = await api.get<PackingListExportLine[]>("/packing-list/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+
+    // Filter kolom hanya ada di klien: export mengikuti dokumen yang tampil di tabel
+    const shown = new Set(filteredList.value.map((r) => r.Nomor));
+    const lines = response.data.filter((l) => shown.has(l.Nomor));
+
+    if (lines.length === 0) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
+      return;
+    }
+
+    const headerDefs = HEADER_COLS.filter((d) => DETAIL_HEADER_KEYS.includes(d.col.key));
+
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
+
+    const rows = lines.map((l) => {
+      const isFirst = l.Nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.Nomor;
+      }
+      groupIds.push(groupNo);
+
+      const row: Record<string, CellValue> = {};
+      for (const def of headerDefs) row[def.col.key] = isFirst ? def.value(l) : "";
+
+      row.Kode = txt(l.Kode);
+      row.NamaBarang = txt(l.NamaBarang);
+      row.Ukuran = txt(l.Ukuran);
+      row.Jumlah = numVal(l.Jumlah);
+      return row;
+    });
+
+    const columns: ExportColumn[] = [
+      ...headerDefs.map((d) => d.col),
+      { header: "Kode Barang", key: "Kode", width: 16 },
+      { header: "Nama Barang", key: "NamaBarang", width: 40 },
+      { header: "Ukuran", key: "Ukuran", width: 10, align: "center" },
+      { header: "Jumlah", key: "Jumlah", width: 12, numFmt: "#,##0", sum: true },
+    ];
+
+    await buildStyledWorkbook({
+      sheetName: "PL Detail",
+      title: "LAPORAN DETAIL PACKING LIST / PRA-SJ",
+      subtitle: buildSubtitle(),
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_PackingList_Detail_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error(apiMessage(error, "Gagal mengekspor data detail."));
+  } finally {
+    toast.dismiss(loadingToastId);
+  }
 };
 
 onMounted(async () => {
@@ -621,7 +850,8 @@ watch(
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
-        color="primary"
+        variant="flat"
+        class="btn-primary-red"
         prepend-icon="mdi-plus"
         @click="handleNew"
         >Baru</v-btn
@@ -629,6 +859,8 @@ watch(
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
+        variant="tonal"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
         prepend-icon="mdi-pencil"
         @click="handleEdit"
@@ -637,6 +869,7 @@ watch(
       <v-btn
         v-if="authStore.can(MENU_ID, 'delete')"
         size="small"
+        variant="outlined"
         color="error"
         :disabled="!isSingleSelected"
         prepend-icon="mdi-delete"
@@ -647,7 +880,8 @@ watch(
         <template v-slot:activator="{ props }">
           <v-btn
             size="small"
-            color="secondary"
+            variant="tonal"
+            class="btn-header-action"
             prepend-icon="mdi-printer"
             :disabled="!isMultiSelected"
             v-bind="props"
@@ -672,15 +906,20 @@ watch(
       </v-menu>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props"
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
             >Export</v-btn
           >
         </template>
         <v-list density="compact">
-          <v-list-item @click="exportData('header')"
+          <v-list-item @click="exportHeaderData"
             ><v-list-item-title>Export Header</v-list-item-title></v-list-item
           >
-          <v-list-item @click="exportData('detail')"
+          <v-list-item @click="exportDetailData"
             ><v-list-item-title>Export Detail</v-list-item-title></v-list-item
           >
         </v-list>
@@ -727,10 +966,9 @@ watch(
           hide-details
           clearable
           variant="outlined"
-          style="max-width: 300px"
+          class="filter-kode"
           @keydown.f1.prevent="dialog.searchProduct = true"
-        >
-        </v-text-field>
+        />
         <v-text-field
           v-model="filters.namaBarang"
           placeholder="Nama Barang"
@@ -738,10 +976,8 @@ watch(
           hide-details
           readonly
           variant="outlined"
-          class="filter-nama-barang ms-2"
-          style="max-width: 200px"
-        >
-        </v-text-field>
+          class="filter-nama filter-nama-barang ms-2"
+        />
 
         <v-spacer />
 
@@ -774,7 +1010,7 @@ watch(
           :row-props="rowProps"
           item-value="Nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           show-expand
@@ -787,7 +1023,7 @@ watch(
               <template v-for="header in columns" :key="header.key">
                 <th
                   v-if="['data-table-expand', 'data-table-select'].includes(header.key)"
-                  :style="{ width: header.width + 'px' }"
+                  :style="{ width: header.width + 'px', ...fixedHeaderStyle(columns, header.key) }"
                   class="resizable-header"
                 >
                   <div class="header-content">
@@ -812,8 +1048,8 @@ watch(
                           v-bind="props"
                           size="16"
                           class="ms-1"
+                          :class="{ 'filter-active': isFilterActive(header.key) }"
                           @click.stop
-                          :color="isFilterActive(header.key) ? 'blue' : ''"
                           :icon="
                             filterType(header.key) === 'custom'
                               ? 'mdi-filter-cog'
@@ -897,7 +1133,7 @@ watch(
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
                     <div v-if="loadingDetails.has(item.Nomor)" class="state-container pa-4">
@@ -961,7 +1197,7 @@ watch(
     />
 
     <v-dialog v-model="dialog.confirm" max-width="400px" persistent>
-      <v-card>
+      <v-card class="dlg-red">
         <v-card-title class="text-h6 font-weight-bold">Konfirmasi Hapus</v-card-title>
         <v-card-text>{{ confirmText }}</v-card-text>
         <v-card-actions>
@@ -1011,22 +1247,84 @@ watch(
 </template>
 
 <style scoped>
-/* Layout Full Height */
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  background-color: #9b1717 !important;
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
   padding: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
+}
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon),
+.filter-section :deep(.v-field__prepend-inner .v-icon) {
+  color: #b71c1c !important;
+}
+
+/* Field barang: CSS global .filter-section .v-input membuat lebar mengikuti isi,
+   jadi lebar diberikan eksplisit dan control/field mengisi penuh */
+.filter-kode {
+  width: 190px !important;
+}
+.filter-nama {
+  width: 280px !important;
+}
+.filter-kode :deep(.v-input__control),
+.filter-kode :deep(.v-field),
+.filter-nama :deep(.v-input__control),
+.filter-nama :deep(.v-field) {
+  width: 100%;
 }
 
 .table-container {
@@ -1054,22 +1352,64 @@ watch(
   min-width: 100%;
 }
 
-/* Header Resize */
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid
+   (tidak tembus saat scroll horizontal) */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* Header Resize (merah polos) */
 .resizable-header {
   position: relative;
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid #1976d2 !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
+}
+
+/* Filter kolom aktif: kuning, karena biru tidak terlihat di atas merah */
+.resizable-header .header-content .filter-active {
+  color: #ffd54f !important;
 }
 
 .header-content {
@@ -1092,7 +1432,7 @@ watch(
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
 /* Detail Sticky (Left) */
@@ -1112,15 +1452,22 @@ watch(
   width: 100%;
   max-width: 900px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background-color: #c62828 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
   font-size: 11px !important;
   height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
 }
 
 .filter-menu {
@@ -1144,6 +1491,49 @@ watch(
 
 .filter-nama-barang :deep(input) {
   font-size: 11px !important;
+}
+
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* ══════════ DIALOG BERTEMA MERAH (v-dialog ter-teleport, variabel dipasang di card) ══════════ */
+.dlg-red {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+.dlg-red :deep(.v-card-title) {
+  background-color: #b71c1c;
+  color: #ffffff;
 }
 
 @media screen {

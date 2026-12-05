@@ -71,6 +71,8 @@ interface OfferHeader {
   lamaHari: number | null;
   created: string;
   alasanClose: string;
+  kelompokClose: string | null;
+  catatanClose: string | null;
   noINV: string;
   userModified: string;
   dateModified: string;
@@ -91,6 +93,52 @@ interface Branch {
   kode: string;
   nama: string;
 }
+
+interface KelompokClose {
+  kode: string;
+  label: string;
+  pedoman: string;
+  contoh: string;
+}
+
+// Mirror dari backend (offerService.KELOMPOK_CLOSE) dan Work Summary — ubah di tiga tempat
+const KELOMPOK_CLOSE: KelompokClose[] = [
+  {
+    kode: "HARGA",
+    label: "Pertimbangan Harga",
+    pedoman: "Customer hanya mengecek harga atau harga tidak sesuai anggaran/harapan.",
+    contoh: "Cek harga; survey harga; harga kurang cocok; tidak sesuai budget.",
+  },
+  {
+    kode: "KEPASTIAN",
+    label: "Tidak Ada Kepastian",
+    pedoman:
+      "Belum ada keputusan atau tindak lanjut; menunggu respons, konfirmasi, diskusi, atau DP.",
+    contoh: "Tidak ada kabar; masih tentative; belum ada jawaban; belum DP.",
+  },
+  {
+    kode: "DUPLIKAT",
+    label: "Duplikat / Revisi Penawaran",
+    pedoman: "Penawaran ganda atau dibuat ulang karena perubahan data/pesanan.",
+    contoh: "Double penawaran; dobel input; ganti warna/ukuran; penawaran baru.",
+  },
+  {
+    kode: "TRANSAKSI",
+    label: "Sudah Diproses Transaksi",
+    pedoman:
+      "Penawaran sudah berlanjut menjadi SO, surat pesanan, invoice, atau pembelian langsung di toko.",
+    contoh: "Sudah SO; sudah invoice; langsung invoice; pembelian di store.",
+  },
+  {
+    kode: "KENDALA",
+    label: "Kendala Pesanan",
+    pedoman: "Pesanan terkendala stok, ketersediaan bahan/spesifikasi, atau waktu pengerjaan.",
+    contoh: "Stok kosong; bahan tidak ready; deadline tidak memungkinkan.",
+  },
+];
+
+const kelompokLabel = (kode: string | number | null | undefined): string =>
+  KELOMPOK_CLOSE.find((k) => k.kode === kode)?.label ?? "";
 
 interface ColumnFilter {
   type: "multi" | "custom";
@@ -134,6 +182,9 @@ const loadingDetails = ref<Set<string>>(new Set());
 const branchList = ref<Branch[]>([]);
 const isCloseDialogVisible = ref(false);
 const closeReason = ref("");
+const closeKelompok = ref<string | null>(null);
+const closeCatatan = ref("");
+const closeTouched = ref(false);
 const isClosing = ref(false);
 const isAuthModalVisible = ref(false);
 const authPayload = ref<{
@@ -141,7 +192,15 @@ const authPayload = ref<{
   keterangan: string;
   nominal: number;
 }>({ transaksi: "", keterangan: "", nominal: 0 });
-const pendingCloseReason = ref(""); // simpan alasan sementara sebelum auth
+const pendingCloseReason = ref(""); // simpan sementara sebelum auth
+const pendingCloseKelompok = ref("");
+const pendingCloseCatatan = ref("");
+
+const closeNomor = computed(() => selected.value[0]?.nomor ?? "");
+const closeNominalLabel = computed(() => {
+  const n = Number(selected.value[0]?.nominal ?? 0);
+  return n > 0 ? `Rp ${n.toLocaleString("id-ID")}` : "-";
+});
 
 const hasViewPermission = computed(() => authStore.can(MENU_ID, "view"));
 
@@ -172,6 +231,8 @@ const tableHeaders = ref<DataTableHeader[]>([
   { title: "Keterangan", key: "keterangan", width: 250 },
   { title: "Tanggal Close Manual", key: "tanggalCloseManual", width: 150, align: "center" },
   { title: "Alasan Close", key: "alasan", width: 250 },
+  { title: "Kelompok Close", key: "kelompokClose", width: 170 },
+  { title: "Catatan Close", key: "catatanClose", width: 220 },
   { title: "User", key: "created", width: 120 },
   { title: "User Modified", key: "userModified", width: 150 },
   { title: "Date Modified", key: "dateModified", width: 160 },
@@ -299,6 +360,7 @@ const resetAllFilters = () => {
 const noFilterColumns = ["data-table-select", "data-table-expand"];
 
 const formatFilterValue = (key: string, val: string | number | undefined | null): string => {
+  if (key === "kelompokClose") return kelompokLabel(val) || "-";
   if (["tanggal", "tempo", "dateModified", "tanggalSO", "tanggalCloseManual"].includes(key)) {
     if (!val) return "-";
     if (typeof val === "string" || typeof val === "number") {
@@ -509,32 +571,37 @@ const editOffer = () => {
 };
 
 const openCloseDialog = () => {
-  if (!canBeClosed.value) return; // Validasi tambahan
-  closeReason.value = selected.value[0].alasan || ""; // Isi dengan alasan yang ada jika ada
+  if (!canBeClosed.value) return;
+  closeReason.value = "";
+  closeKelompok.value = null;
+  closeCatatan.value = "";
+  closeTouched.value = false;
   isCloseDialogVisible.value = true;
 };
 
 // submitCloseOffer sekarang hanya buka auth modal
 const submitCloseOffer = async () => {
-  if (!closeReason.value) {
-    toast.error("Alasan harus diisi.");
-    return;
-  }
+  closeTouched.value = true;
+  if (!closeKelompok.value || !closeReason.value.trim()) return;
 
   const nomor = selected.value[0].nomor;
-  pendingCloseReason.value = closeReason.value;
+  pendingCloseReason.value = closeReason.value.trim();
+  pendingCloseKelompok.value = closeKelompok.value;
+  pendingCloseCatatan.value = closeCatatan.value.trim();
   isCloseDialogVisible.value = false;
 
-  // Siapkan payload untuk AuthorizationModal
   authPayload.value = {
     transaksi: nomor,
-    keterangan: `Close Penawaran: ${nomor}\nAlasan: ${closeReason.value}`,
+    keterangan:
+      `Close Penawaran: ${nomor}\nKelompok: ${kelompokLabel(closeKelompok.value)}\n` +
+      `Alasan: ${closeReason.value.trim()}` +
+      (closeCatatan.value.trim() ? `\nCatatan: ${closeCatatan.value.trim()}` : ""),
     nominal: selected.value[0].nominal ?? 0,
   };
   isAuthModalVisible.value = true;
 };
 
-// Fungsi baru: dipanggil setelah auth APPROVED
+// Dipanggil setelah auth APPROVED
 const doCloseOffer = async ({ authNomor }: { authNomor: string; approver: string }) => {
   isAuthModalVisible.value = false;
   isClosing.value = true;
@@ -542,7 +609,9 @@ const doCloseOffer = async ({ authNomor }: { authNomor: string; approver: string
     await api.post("/offers/close", {
       nomor: authPayload.value.transaksi,
       alasan: pendingCloseReason.value,
-      authNomor, // ← kirim ke backend untuk validasi opsional
+      kelompok: pendingCloseKelompok.value,
+      catatan: pendingCloseCatatan.value,
+      authNomor,
     });
     toast.success("Penawaran berhasil ditutup.");
     fetchData();
@@ -562,7 +631,8 @@ const onAuthCancelled = () => {
 };
 
 const exportHeaderData = async () => {
-  if (offerList.value.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
+  const rows = filteredOffers.value;
+  if (rows.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
   toast.info("Menyiapkan file export...");
 
   try {
@@ -596,6 +666,8 @@ const exportHeaderData = async () => {
       },
       { header: "Lama Hari", key: "lamaHari", width: 10, align: "center" as const },
       { header: "Alasan Close", key: "alasan", width: 25, align: "left" as const },
+      { header: "Kelompok Close", key: "kelompokClose", width: 24, align: "left" as const },
+      { header: "Catatan Close", key: "catatanClose", width: 28, align: "left" as const },
       { header: "User", key: "created", width: 12, align: "center" as const },
       { header: "User Modified", key: "userModified", width: 14, align: "center" as const },
       { header: "Tgl Modified", key: "dateModified", width: 18, align: "center" as const },
@@ -620,12 +692,13 @@ const exportHeaderData = async () => {
     });
 
     // Data rows
-    offerList.value.forEach((item) => {
+    rows.forEach((item) => {
       const status = item.noSO ? "Sudah Jadi SO" : item.alasan ? "Closed" : "Open";
       const statusColor = item.noSO ? "FF2E7D32" : item.alasan ? "FF1565C0" : "FFC62828";
 
       const values = cols.map((c) => {
         if (c.key === "_status") return status;
+        if (c.key === "kelompokClose") return kelompokLabel(item.kelompokClose);
         if (
           c.key === "tanggal" ||
           c.key === "tanggalSO" ||
@@ -681,7 +754,7 @@ const exportHeaderData = async () => {
     a.download = `DaftarPenawaran_Header_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("Data header berhasil diekspor.");
+    toast.success(`Data header berhasil diekspor (${rows.length} penawaran).`);
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data header.");
@@ -742,7 +815,12 @@ const exportDetailData = async () => {
 
     // Data rows — kosongkan kolom duplikat per nomor penawaran
     type DetailRow = Record<string, string | number | null>;
-    const data: DetailRow[] = response.data;
+    // Samakan dengan yang tampil di halaman (filter kolom, pencarian, status open)
+    const nomorTampil = new Set(filteredOffers.value.map((o) => o.nomor));
+    const data: DetailRow[] = (response.data as DetailRow[]).filter((r) =>
+      nomorTampil.has(String(r["Nomor Penawaran"] ?? ""))
+    );
+    if (data.length === 0) return toast.warning("Tidak ada data detail untuk diekspor.");
     const nomorColors: Record<string, string> = {};
     const colorA = "FFFAFAFA";
     const colorB = "FFF3F8FD";
@@ -927,7 +1005,9 @@ const exportDetailData = async () => {
     a.download = `DetailPenawaran_${filters.startDate}_${filters.endDate}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success("Data detail berhasil diekspor (2 sheet).");
+    toast.success(
+      `Data detail berhasil diekspor (${grouped.size} penawaran, ${data.length} baris).`
+    );
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data detail.");
@@ -1419,6 +1499,10 @@ onBeforeRouteLeave((to, from, next) => {
                 }}
               </template>
 
+              <template v-else-if="header.key === 'kelompokClose'">
+                {{ kelompokLabel(item.kelompokClose) || "-" }}
+              </template>
+
               <template v-else-if="header.key === 'userModified'">
                 {{ item.userModified || "-" }}
               </template>
@@ -1483,26 +1567,102 @@ onBeforeRouteLeave((to, from, next) => {
       </div>
     </div>
 
-    <v-dialog v-model="isCloseDialogVisible" max-width="500px" persistent>
-      <v-card>
-        <v-card-title>
-          <span class="text-h5">Isi Alasan Close Penawaran</span>
-        </v-card-title>
-        <v-card-text>
+    <v-dialog v-model="isCloseDialogVisible" max-width="600px" persistent scrollable>
+      <v-card class="close-dlg">
+        <div class="close-dlg-head">
+          <span class="close-dlg-icon">
+            <v-icon size="18">mdi-close-circle-outline</v-icon>
+          </span>
+          <div class="close-dlg-headtext">
+            <div class="close-dlg-title">Close Penawaran</div>
+            <div class="close-dlg-sub">{{ closeNomor }} • {{ closeNominalLabel }}</div>
+          </div>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            aria-label="Tutup"
+            @click="isCloseDialogVisible = false"
+          />
+        </div>
+
+        <v-card-text class="close-dlg-body">
+          <fieldset class="kel-fieldset">
+            <legend class="close-dlg-label">
+              Kelompok alasan <span class="close-dlg-req">*</span>
+            </legend>
+            <div class="kel-list">
+              <label
+                v-for="k in KELOMPOK_CLOSE"
+                :key="k.kode"
+                class="kel-opt"
+                :class="{ 'is-active': closeKelompok === k.kode }"
+              >
+                <input
+                  v-model="closeKelompok"
+                  type="radio"
+                  name="kelompok-close"
+                  class="kel-radio"
+                  :value="k.kode"
+                />
+                <span class="kel-dot" aria-hidden="true" />
+                <span class="kel-nama">{{ k.label }}</span>
+                <span class="kel-pedoman">{{ k.pedoman }}</span>
+                <span v-if="closeKelompok === k.kode" class="kel-contoh">
+                  Contoh alasan: {{ k.contoh }}
+                </span>
+              </label>
+            </div>
+            <div v-if="closeTouched && !closeKelompok" class="kel-error" role="alert">
+              Kelompok harus dipilih
+            </div>
+          </fieldset>
+
           <v-textarea
             v-model="closeReason"
             label="Alasan"
-            rows="3"
+            rows="2"
+            auto-grow
             variant="outlined"
-            autofocus
-            :rules="[(v) => !!v || 'Alasan tidak boleh kosong']"
-          ></v-textarea>
+            density="compact"
+            hide-details="auto"
+            class="mb-3"
+            :error-messages="closeTouched && !closeReason.trim() ? 'Alasan tidak boleh kosong' : ''"
+          />
+
+          <v-text-field
+            v-model="closeCatatan"
+            label="Catatan tambahan (opsional)"
+            variant="outlined"
+            density="compact"
+            maxlength="255"
+            counter
+            hide-details="auto"
+          />
         </v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn text @click="isCloseDialogVisible = false">Batal</v-btn>
-          <v-btn color="blue" :loading="isClosing" @click="submitCloseOffer">Simpan</v-btn>
-        </v-card-actions>
+
+        <div class="close-dlg-foot">
+          <span class="close-dlg-hint">Setelah ini perlu otorisasi sebelum tersimpan.</span>
+          <v-btn
+            variant="text"
+            size="small"
+            class="text-none"
+            @click="isCloseDialogVisible = false"
+          >
+            Batal
+          </v-btn>
+          <v-btn
+            color="error"
+            variant="flat"
+            size="small"
+            class="text-none"
+            prepend-icon="mdi-close-circle-outline"
+            @click="submitCloseOffer"
+          >
+            Close Penawaran
+          </v-btn>
+        </div>
       </v-card>
     </v-dialog>
 
@@ -2070,5 +2230,150 @@ onBeforeRouteLeave((to, from, next) => {
 
 .offer-filter-menu .v-list-item:hover {
   background-color: rgba(183, 28, 28, 0.06) !important;
+}
+/* ── Dialog Close Penawaran ── */
+.close-dlg {
+  font-size: 11px;
+  overflow: hidden;
+}
+.close-dlg-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px 14px 18px;
+  background: linear-gradient(135deg, #b71c1c, #8e1515);
+  color: #fff;
+}
+.close-dlg-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.close-dlg-headtext {
+  flex: 1;
+  min-width: 0;
+}
+.close-dlg-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.close-dlg-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+.close-dlg-body {
+  padding: 16px 18px !important;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.close-dlg-label {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.close-dlg-req {
+  color: rgb(var(--v-theme-error));
+}
+.kel-fieldset {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+.kel-list {
+  display: grid;
+  gap: 6px;
+}
+.kel-opt {
+  position: relative;
+  display: block;
+  padding: 8px 10px 8px 34px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  border-radius: 8px;
+  background: rgb(var(--v-theme-surface));
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.kel-opt:hover {
+  border-color: rgba(183, 28, 28, 0.45);
+}
+.kel-opt.is-active {
+  border-color: #b71c1c;
+  background: rgba(183, 28, 28, 0.06);
+}
+.kel-opt:focus-within {
+  outline: 2px solid #b71c1c;
+  outline-offset: 1px;
+}
+.kel-radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.kel-dot {
+  position: absolute;
+  top: 10px;
+  left: 11px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(var(--v-theme-on-surface), 0.35);
+  border-radius: 50%;
+}
+.kel-opt.is-active .kel-dot {
+  border-color: #b71c1c;
+  background: radial-gradient(circle, #b71c1c 45%, transparent 50%);
+}
+.kel-nama {
+  display: block;
+  font-weight: 700;
+}
+.kel-pedoman {
+  display: block;
+  margin-top: 1px;
+  line-height: 1.45;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+}
+.kel-contoh {
+  display: block;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(183, 28, 28, 0.3);
+  line-height: 1.45;
+  color: rgb(var(--v-theme-error));
+}
+.kel-error {
+  margin-top: 6px;
+  font-weight: 600;
+  color: rgb(var(--v-theme-error));
+}
+.close-dlg-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+  background: rgba(var(--v-theme-on-surface), 0.07);
+}
+.close-dlg-hint {
+  flex: 1;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+.close-dlg :deep(.v-field),
+.close-dlg :deep(.v-field__input),
+.close-dlg :deep(.v-label),
+.close-dlg :deep(.v-counter),
+.close-dlg :deep(.v-messages),
+.close-dlg :deep(.v-btn) {
+  font-size: 11px;
+}
+.close-dlg :deep(.v-field) {
+  background: rgb(var(--v-theme-surface));
 }
 </style>

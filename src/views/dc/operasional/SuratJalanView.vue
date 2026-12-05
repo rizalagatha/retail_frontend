@@ -4,11 +4,12 @@ import { useRouter } from "vue-router";
 import api from "@/services/api";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
-import { format, subDays } from "date-fns";
+import { format, subDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import MasterProductSearchModal from "@/components/lookup/MasterProductSearchModal.vue";
-import * as XLSX from "xlsx";
-import { AxiosError } from "axios";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
+import axios, { AxiosError } from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
 
 // --- Tipe Data ---
@@ -64,20 +65,12 @@ interface ColumnFilter {
   value?: string | number;
 }
 
-interface SuratJalanExportDetail {
-  "Nomor SJ": string;
-  Tanggal?: string | Date;
-  "Kode Store": string;
-  "Nama Store": string;
-  "No Minta Barang": string;
-  Keterangan: string;
-  "No Terima": string;
-  "Tgl Terima"?: string | Date;
-  "Kode Barang": string;
-  "Nama Barang": string;
-  Ukuran: string;
-  Jumlah: number;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris barang
+interface SuratJalanExportLine extends SuratJalanHeader {
+  Kode: string;
+  NamaBarang: string | null;
+  Ukuran: string | null;
+  Jumlah: number | null;
 }
 
 interface Cabang {
@@ -344,19 +337,28 @@ const handleRowClick = (_event: Event, { item }: { item: SuratJalanHeader }) => 
 };
 
 // --- Method ---
+// Pesan error dari server (message), fallback bila tidak ada
+const apiMessage = (error: unknown, fallback: string): string =>
+  (axios.isAxiosError<{ message?: string }>(error) && error.response?.data?.message) || fallback;
+
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.master = true;
   masterData.value = [];
   selected.value = [];
   expanded.value = [];
+  details.value = {}; // cache detail lama tidak boleh ikut
   try {
-    const response = await api.get("/surat-jalan", { params: filters });
+    const response = await api.get<SuratJalanHeader[]>("/surat-jalan", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
     masterData.value = response.data;
   } catch (error: unknown) {
-    const err = error as AxiosError<{ message?: string }>;
-    toast.error(err.response?.data?.message || "Gagal mengambil data.");
+    if (seq !== fetchSeq) return;
+    toast.error(apiMessage(error, "Gagal mengambil data."));
   } finally {
-    loading.master = false;
+    if (seq === fetchSeq) loading.master = false;
   }
 };
 
@@ -384,16 +386,14 @@ const loadDetails = async (newlyExpandedItems: SuratJalanHeader[]) => {
   );
   if (!itemToLoad) return;
 
+  const seq = fetchSeq;
   const nomorToLoad = itemToLoad.Nomor;
   loadingDetails.value.add(nomorToLoad);
   try {
-    const response = await api.get(`/surat-jalan/${nomorToLoad}`);
-    details.value[nomorToLoad] = response.data;
-  } catch {
-    toast.error(`Gagal memuat detail untuk ${nomorToLoad}`);
-    // Jika gagal, biarkan Vuetify yang mengatur array expanded
-    // Cukup pastikan datanya kosong agar menampilkan pesan error
-    details.value[nomorToLoad] = [];
+    const response = await api.get<SuratJalanDetail[]>(`/surat-jalan/${nomorToLoad}`);
+    if (seq === fetchSeq) details.value[nomorToLoad] = response.data; // abaikan jika data sudah dimuat ulang
+  } catch (error: unknown) {
+    toast.error(apiMessage(error, `Gagal memuat detail untuk ${nomorToLoad}`));
   } finally {
     loadingDetails.value.delete(nomorToLoad);
   }
@@ -509,104 +509,205 @@ const formatDateIndo = (dateString: string | Date | null | undefined) => {
   }).format(date);
 };
 
-// Helper Auto Width Columns
-const getAutoColumnWidth = (data: Record<string, unknown>[]) => {
-  if (data.length === 0) return [];
-  return Object.keys(data[0]).map((key) => ({
-    wch: Math.max(key.length + 5, 15),
-  }));
+// --- Fungsi Export Data ---
+type CellValue = string | number;
+
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const numVal = (v: unknown): number => Number(v ?? 0) || 0;
+// Placeholder "-" tidak ikut ke Excel
+const blankDash = (v: unknown): string => (txt(v) === "-" ? "" : txt(v));
+
+const fmtDate = (v: unknown): string => {
+  if (!v) return "";
+  try {
+    return format(parseISO(String(v)), "dd/MM/yyyy");
+  } catch {
+    return "";
+  }
 };
 
-// --- 2. Fungsi Export Data ---
-const exportData = async (type: "header" | "detail") => {
-  // === EXPORT HEADER ===
-  if (type === "header") {
-    // Casting masterData.value ke tipe yang benar
-    const currentList = masterData.value as SuratJalanHeader[];
+interface HeaderColDef {
+  col: ExportColumn;
+  value: (item: SuratJalanHeader) => CellValue;
+}
 
-    if (currentList.length === 0) {
-      toast.warning("Tidak ada data header untuk diekspor.");
+// Urutan dan isi sama dengan kolom di halaman
+const HEADER_COLS: HeaderColDef[] = [
+  { col: { header: "Nomor", key: "Nomor", width: 22 }, value: (i) => txt(i.Nomor) },
+  {
+    col: { header: "Tanggal", key: "Tanggal", width: 13, align: "center" },
+    value: (i) => fmtDate(i.Tanggal),
+  },
+  {
+    col: { header: "Store", key: "Store", width: 9, align: "center" },
+    value: (i) => txt(i.Store),
+  },
+  { col: { header: "Nama Store", key: "Nama_Store", width: 26 }, value: (i) => txt(i.Nama_Store) },
+  {
+    col: { header: "No. Manifest", key: "NoManifest", width: 20 },
+    value: (i) => blankDash(i.NoManifest),
+  },
+  {
+    col: { header: "No. Invoice", key: "NoInvoice", width: 20 },
+    value: (i) => blankDash(i.NoInvoice),
+  },
+  { col: { header: "No. Minta", key: "NoMinta", width: 20 }, value: (i) => txt(i.NoMinta) },
+  {
+    col: { header: "No. Terima", key: "NomorTerima", width: 20 },
+    value: (i) => (i.NomorTerima ? txt(i.NomorTerima) : "Belum"),
+  },
+  {
+    col: { header: "Tgl Terima", key: "TglTerima", width: 13, align: "center" },
+    value: (i) => fmtDate(i.TglTerima),
+  },
+  { col: { header: "No. STBJ", key: "NoSTBJ", width: 20 }, value: (i) => txt(i.NoSTBJ) },
+  {
+    col: { header: "Total Qty", key: "TotalQty", width: 12, numFmt: "#,##0", sum: true },
+    value: (i) => numVal(i.TotalQty),
+  },
+  {
+    col: { header: "Keterangan", key: "Keterangan", width: 32, wrap: true },
+    value: (i) => txt(i.Keterangan),
+  },
+  { col: { header: "User", key: "Usr", width: 12, align: "center" }, value: (i) => txt(i.Usr) },
+  {
+    col: { header: "Kategori", key: "Kategori", width: 12, align: "center" },
+    value: (i) => (i.Kategori === "PENOLONG" ? "Penolong" : "Utama"),
+  },
+  {
+    col: { header: "Closing", key: "Closing", width: 10, align: "center" },
+    value: (i) => txt(i.Closing),
+  },
+];
+
+// No. Invoice hanya tampil di halaman untuk KDC & KPR, export mengikuti
+const activeHeaderCols = (): HeaderColDef[] =>
+  HEADER_COLS.filter((d) => d.col.key !== "NoInvoice" || showInvoiceColumn.value);
+
+const buildSubtitle = (): string => {
+  const cabangValue = filters.cabang ?? "";
+  const cabangLabel = cabangList.value.find((c) => c.kode === cabangValue)?.nama ?? cabangValue;
+  const barang = filters.kodeBarang
+    ? `   |   Barang : ${filters.kodeBarang}${filters.namaBarang ? ` - ${filters.namaBarang}` : ""}`
+    : "";
+  // Filter kolom (ikon corong) ikut membentuk isi halaman, jadi dicatat di export
+  const kolom = masterHeaders.value.filter((h) => isFilterActive(h.key)).map((h) => h.title);
+  const kolomText = kolom.length ? `   |   Filter kolom : ${kolom.join(", ")}` : "";
+
+  return `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Store : ${cabangLabel || "SEMUA CABANG"}${barang}${kolomText}`;
+};
+
+const exportFileTag = (): string =>
+  `${filters.cabang || "SEMUA"}_${filters.startDate}_${filters.endDate}`;
+
+const exportHeaderData = async () => {
+  if (loading.master) {
+    toast.warning("Data sedang dimuat, coba lagi sebentar.");
+    return;
+  }
+  // filteredList = persis yang tampil di tabel (filter server + filter kolom)
+  const source = filteredList.value;
+  if (source.length === 0) {
+    toast.warning("Tidak ada data header untuk diekspor.");
+    return;
+  }
+
+  try {
+    const defs = activeHeaderCols();
+    const rows = source.map((item) => {
+      const row: Record<string, CellValue> = {};
+      for (const def of defs) row[def.col.key] = def.value(item);
+      return row;
+    });
+
+    await buildStyledWorkbook({
+      sheetName: "SJ Header",
+      title: "LAPORAN SURAT JALAN KE STORE",
+      subtitle: buildSubtitle(),
+      columns: defs.map((d) => d.col),
+      rows,
+      filename: `Export_SuratJalan_Header_${exportFileTag()}.xlsx`,
+    });
+    toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error("Gagal membuat file Excel.");
+  }
+};
+
+const exportDetailData = async () => {
+  if (loading.master) {
+    toast.warning("Data sedang dimuat, coba lagi sebentar.");
+    return;
+  }
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
+
+  try {
+    const response = await api.get<SuratJalanExportLine[]>("/surat-jalan/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+
+    // Filter kolom hanya ada di klien: export mengikuti dokumen yang tampil di tabel
+    const shown = new Set(filteredList.value.map((r) => r.Nomor));
+    const lines = response.data.filter((l) => shown.has(l.Nomor));
+
+    if (lines.length === 0) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
       return;
     }
 
-    try {
-      toast.info("Membuat file Excel Header...");
+    // Total Qty per dokumen tidak ikut: baris barang sudah membawa Jumlah
+    const headerDefs = activeHeaderCols().filter((d) => d.col.key !== "TotalQty");
 
-      // Mapping & Formatting Tanggal
-      const formattedHeader = currentList.map((item) => ({
-        ...item,
-        Tanggal: item.Tanggal ? formatDateIndo(item.Tanggal) : "",
-        TglTerima: item.TglTerima ? formatDateIndo(item.TglTerima) : "",
-      }));
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
 
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
-
-      // [FITUR] Auto Width
-      worksheet["!cols"] = getAutoColumnWidth(formattedHeader);
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "SJ Header");
-      XLSX.writeFile(workbook, "Export_Surat_Jalan_Header.xlsx");
-      toast.success("File Header berhasil dibuat.");
-    } catch (error: unknown) {
-      const err = error as AxiosError<{ message?: string }>;
-      toast.error(err.response?.data?.message || "Gagal membuat file Excel.");
-    }
-
-    // === EXPORT DETAIL ===
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
-
-      const response = await api.get<SuratJalanExportDetail[]>("/surat-jalan/export-details", {
-        params: filters,
-      });
-
-      if (response.data.length === 0) {
-        toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
-        return;
+    const rows = lines.map((l) => {
+      const isFirst = l.Nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.Nomor;
       }
+      groupIds.push(groupNo);
 
-      toast.info("Membuat file Excel Detail...");
+      const row: Record<string, CellValue> = {};
+      for (const def of headerDefs) row[def.col.key] = isFirst ? def.value(l) : "";
 
-      // Mapping & Formatting Tanggal
-      const formattedDetail = response.data.map((row) => ({
-        ...row,
-        Tanggal: row.Tanggal ? formatDateIndo(row.Tanggal) : "",
-        "Tgl Terima": row["Tgl Terima"] ? formatDateIndo(row["Tgl Terima"]) : "",
-      }));
+      row.Kode = txt(l.Kode);
+      row.NamaBarang = txt(l.NamaBarang);
+      row.Ukuran = txt(l.Ukuran);
+      row.Jumlah = numVal(l.Jumlah);
+      return row;
+    });
 
-      // Setup Layout Excel
-      const title = "LAPORAN DETAIL SURAT JALAN (SJ)";
-      const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
-        filters.endDate
-      )}`;
-      const tableHeaders = Object.keys(formattedDetail[0]);
+    const columns: ExportColumn[] = [
+      ...headerDefs.map((d) => d.col),
+      { header: "Kode Barang", key: "Kode", width: 16 },
+      { header: "Nama Barang", key: "NamaBarang", width: 40 },
+      { header: "Ukuran", key: "Ukuran", width: 10, align: "center" },
+      { header: "Jumlah", key: "Jumlah", width: 12, numFmt: "#,##0", sum: true },
+    ];
 
-      const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
-      const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
-
-      const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      // Merge Judul
-      const merge = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
-      ];
-      worksheet["!merges"] = merge;
-
-      // [FITUR] Auto Width
-      worksheet["!cols"] = tableHeaders.map((header) => ({ wch: Math.max(header.length + 5, 15) }));
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "SJ Detail");
-      XLSX.writeFile(workbook, "Export_Surat_Jalan_Detail.xlsx");
-      toast.success("File Detail berhasil dibuat.");
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error";
-      toast.error("Gagal mengekspor data detail: " + message);
-    }
+    await buildStyledWorkbook({
+      sheetName: "SJ Detail",
+      title: "LAPORAN DETAIL SURAT JALAN KE STORE",
+      subtitle: buildSubtitle(),
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_SuratJalan_Detail_${exportFileTag()}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (error: unknown) {
+    console.error(error);
+    toast.error(apiMessage(error, "Gagal mengekspor data detail."));
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -698,10 +799,10 @@ watch(
           >
         </template>
         <v-list density="compact">
-          <v-list-item @click="exportData('header')"
+          <v-list-item @click="exportHeaderData"
             ><v-list-item-title>Export Header</v-list-item-title></v-list-item
           >
-          <v-list-item @click="exportData('detail')"
+          <v-list-item @click="exportDetailData"
             ><v-list-item-title>Export Detail</v-list-item-title></v-list-item
           >
         </v-list>
@@ -842,6 +943,7 @@ watch(
                           v-bind="props"
                           size="16"
                           class="ms-1"
+                          :class="{ 'filter-active': isFilterActive(header.key) }"
                           @click.stop
                           :color="isFilterActive(header.key) ? 'blue' : ''"
                           :icon="
@@ -1061,35 +1163,6 @@ watch(
         </v-card-actions>
       </v-card>
     </v-dialog>
-
-    <v-dialog v-model="customFilterDialog" max-width="350px">
-      <v-card class="confirm-card">
-        <v-card-title class="text-subtitle-1 font-weight-bold">Custom Filter</v-card-title>
-        <v-card-text>
-          <v-select
-            v-model="customFilter.operator"
-            :items="['=', '!=', '>', '>=', '<', '<=', 'contains', 'starts', 'ends']"
-            density="compact"
-            hide-details
-            class="mb-2"
-          />
-          <v-text-field
-            v-model="customFilter.value"
-            density="compact"
-            hide-details
-            autofocus
-            placeholder="Value..."
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn color="grey-darken-1" variant="text" @click="customFilterDialog = false"
-            >Batal</v-btn
-          >
-          <v-btn class="btn-primary-red" variant="flat" @click="applyCustomFilter">Terapkan</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </PageLayout>
 </template>
 
@@ -1255,6 +1328,11 @@ watch(
 .desktop-table :deep(.resizable-header .v-icon),
 .desktop-table :deep(.resizable-header .v-selection-control .v-icon) {
   color: #ffffff !important;
+}
+
+/* Filter kolom aktif: kuning, karena biru ditimpa putih dan tidak terlihat */
+.desktop-table :deep(.resizable-header .v-icon.filter-active) {
+  color: #ffd54f !important;
 }
 
 .header-content {

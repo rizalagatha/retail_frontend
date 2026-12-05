@@ -75,7 +75,7 @@ const headers = computed<DataTableHeader[]>(() => {
       { title: "Sisa Piutang", key: "sisaPiutang", align: "end", width: "120px" },
     ];
   }
-  if (props.source === "proforma") {
+  if (props.source === "proforma" || props.source === "petty-cash") {
     return [
       { title: "Nomor Invoice", key: "Nomor", width: "180px" },
       { title: "Tanggal", key: "Tanggal", width: "120px" },
@@ -174,6 +174,9 @@ const loadItems = async () => {
     } else if (props.source === "proforma") {
       // Cabang diambil server dari user yang login
       apiUrl = "/proforma-form/lookup/invoice";
+    } else if (props.source === "petty-cash") {
+      // Cabang diambil server dari user yang login
+      apiUrl = "/petty-cash-form/lookup/invoice";
     } else {
       toast.error("Sumber data invoice tidak valid.");
       return;
@@ -195,7 +198,7 @@ const filteredItems = computed(() => {
 
   return items.value.filter((item) => {
     // 0. Kasus: Proforma (Nomor, NomorSo, Customer)
-    if (props.source === "proforma" && "NomorSo" in item) {
+    if ((props.source === "proforma" || props.source === "petty-cash") && "NomorSo" in item) {
       const nomor = (item.Nomor || "").toLowerCase();
       const noSo = (item.NomorSo || "").toLowerCase();
       const customer = (item.Customer || "").toLowerCase();

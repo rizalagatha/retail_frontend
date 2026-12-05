@@ -224,6 +224,30 @@ const resizingColumn = ref<DataTableHeader | null>(null);
 const startX = ref(0);
 const startWidth = ref(0);
 
+interface FixedColumnLike {
+  key?: string;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: string | number;
+}
+
+// Style sticky untuk <th> kolom freeze pada slot #headers custom.
+const fixedHeaderStyle = (cols: FixedColumnLike[], key: string): Record<string, string> => {
+  const col = cols.find((c) => c.key === key);
+  if (!col?.fixed) return {};
+
+  let left = col.fixedOffset;
+  if (typeof left !== "number") {
+    left = 0;
+    for (const c of cols) {
+      if (c.key === key) break;
+      if (c.fixed) left += Number(c.width) || 0;
+    }
+  }
+
+  return { position: "sticky", left: `${left}px`, zIndex: "4" };
+};
+
 const onResizeStart = (e: MouseEvent, column: DataTableHeader) => {
   e.preventDefault();
   e.stopPropagation();
@@ -332,14 +356,21 @@ const fetchCabangList = async () => {
   }
 };
 
+let fetchSeq = 0;
+
 const fetchMasterData = async () => {
+  const seq = ++fetchSeq;
   loading.value = true;
   try {
     const response = await api.get("/terima-sj", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
+
     masterData.value = response.data;
+    details.value = {}; // cache detail bisa basi setelah Terima / Batal Terima
     selected.value = [];
     expanded.value = [];
   } catch (error: unknown) {
+    if (seq !== fetchSeq) return;
     if (axios.isAxiosError<ErrorResponse>(error)) {
       toast.error(error.response?.data?.message || "Gagal mengambil data.");
     } else {
@@ -347,7 +378,7 @@ const fetchMasterData = async () => {
       toast.error("Gagal mengambil data.");
     }
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) loading.value = false;
   }
 };
 
@@ -540,7 +571,7 @@ const getEkspedisiTrackingUrl = (ekspedisi?: string, noResi?: string): string | 
 
 // --- 3. Fungsi Export Data ---
 const exportData = async (type: "header" | "detail") => {
-  toast.info(`Menyiapkan export ${type}...`);
+  const loadingToastId = toast.info(`Menyiapkan export ${type}...`, { timeout: false });
 
   try {
     const ExcelJS = (await import("exceljs")).default;
@@ -579,6 +610,7 @@ const exportData = async (type: "header" | "detail") => {
         { header: "Nomor SJ", key: "Nomor", width: 20, align: "left" as const },
         { header: "Tanggal SJ", key: "Tanggal", width: 14, align: "center" as const },
         { header: "Nomor Minta", key: "NomorMinta", width: 20, align: "left" as const },
+        { header: "Source", key: "Source", width: 12, align: "center" as const },
         { header: "No. Invoice", key: "NoInvoice", width: 20, align: "left" as const },
         { header: "Nomor Terima", key: "NomorTerima", width: 20, align: "left" as const },
         { header: "Tgl Terima", key: "TglTerima", width: 14, align: "center" as const },
@@ -637,7 +669,7 @@ const exportData = async (type: "header" | "detail") => {
         `TOTAL : ${currentList.length} SJ`,
         ...Array(cols.length - 1).fill(""),
       ]);
-      sheet.mergeCells(`A${totalRowNum}:L${totalRowNum}`);
+      sheet.mergeCells(totalRowNum, 1, totalRowNum, cols.length);
       totalRow.height = 20;
       totalRow.eachCell({ includeEmpty: true }, (cell) => {
         cell.font = { bold: true };
@@ -658,7 +690,7 @@ const exportData = async (type: "header" | "detail") => {
       a.download = `Export_TerimaSJ_Header_${filters.startDate}_${filters.endDate}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("File Header berhasil diekspor.");
+      toast.success(`File Header berhasil diekspor (${currentList.length} SJ).`);
 
       // ══════════════════════════════════════════════════════
       // EXPORT DETAIL
@@ -666,6 +698,7 @@ const exportData = async (type: "header" | "detail") => {
     } else {
       const response = await api.get<SjExportDetailRow[]>("/terima-sj/export-details", {
         params: filters,
+        timeout: 180000, // data besar bisa lama
       });
 
       if (!response.data?.length) return toast.warning("Tidak ada data detail untuk diekspor.");
@@ -867,11 +900,13 @@ const exportData = async (type: "header" | "detail") => {
       a.download = `Export_TerimaSJ_Detail_${filters.startDate}_${filters.endDate}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("File Detail berhasil diekspor (2 sheet).");
+      toast.success(`File Detail berhasil diekspor (${grouped.size} SJ, ${data.length} baris).`);
     }
   } catch (error) {
     console.error(error);
     toast.error("Gagal mengekspor data.");
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -902,7 +937,8 @@ watch(
           <span v-bind="props">
             <v-btn
               size="small"
-              color="primary"
+              class="btn-primary-red"
+              variant="flat"
               prepend-icon="mdi-check"
               :disabled="!!terimaDisabledReason"
               @click="handleTerima"
@@ -937,7 +973,8 @@ watch(
       </v-tooltip>
       <v-btn
         size="small"
-        color="purple-darken-2"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-map-marker-path"
         :disabled="selected.length !== 1"
         @click="openTracking"
@@ -946,7 +983,13 @@ watch(
       </v-btn>
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
@@ -1023,7 +1066,7 @@ watch(
           v-model="filters.source"
           density="compact"
           variant="outlined"
-          color="primary"
+          color="red-darken-4"
           mandatory
           class="ms-2 source-toggle"
         >
@@ -1098,6 +1141,7 @@ watch(
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -1874,18 +1918,29 @@ watch(
   align-items: center;
   gap: 12px;
 
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, rgb(var(--v-theme-surface)) 100%);
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
 }
 
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+.filter-section :deep(.v-select__menu-icon) {
+  color: #b71c1c !important;
+  opacity: 0.8 !important;
 }
 
 .table-container {
@@ -1917,16 +1972,25 @@ watch(
 
 /* --- Header Resize --- */
 .resizable-header {
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
-
+  position: relative;
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: none !important;
   padding: 0 8px !important;
+  user-select: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.resizable-header .header-content span,
+.resizable-header .v-icon {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -1956,7 +2020,7 @@ watch(
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid #ffd54f !important;
 }
 
 /* --- Detail Sticky --- */
@@ -1984,6 +2048,7 @@ watch(
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
@@ -1991,6 +2056,85 @@ watch(
 /* Pewarnaan Baris */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
+}
+
+.detail-table :deep(thead tr th) {
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+}
+
+/* ══════════════ TOMBOL HEADER TEMA MERAH ══════════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+.btn-primary-red.v-btn--disabled {
+  background: rgba(var(--v-theme-on-surface), 0.12) !important;
+  color: rgba(var(--v-theme-on-surface), 0.38) !important;
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════════ ROW STRIPE / HOVER MERAH ══════════════ */
+/* Pakai background-image (overlay) supaya sel freeze tetap solid dan teks tidak tembus */
+.desktop-table :deep(tbody tr:nth-child(even) > td) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.02), rgba(183, 28, 28, 0.02));
+}
+.desktop-table :deep(tbody tr:hover > td) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.06), rgba(183, 28, 28, 0.06));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* ══════════════ PAGINATION FOOTER MERAH ══════════════ */
+.desktop-table :deep(.v-data-table-footer) {
+  padding: 8px 16px !important;
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+.desktop-table :deep(.v-data-table-footer__items-per-page .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon) {
+  background-color: rgba(183, 28, 28, 0.06);
+  border-radius: 8px !important;
+  min-width: 32px !important;
+  width: 32px;
+  height: 32px;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon .v-icon) {
+  color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover) {
+  background-color: #b71c1c;
+}
+.desktop-table :deep(.v-data-table-footer .v-btn.v-btn--icon:not(.v-btn--disabled):hover .v-icon) {
+  color: #ffffff !important;
+}
+.desktop-table :deep(.v-pagination .v-btn--active) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 }
 
 /* Override global CSS untuk v-btn-toggle di filter */

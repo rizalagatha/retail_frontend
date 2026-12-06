@@ -79,6 +79,8 @@ const opItems = (Object.keys(OP_LABEL) as OpKey[]).map((k) => ({
 }));
 
 const toast = useToast();
+// Menu dropdown dirender di overlay terpisah, jadi perlu kelas sendiri agar ikut 11px
+const menuProps = { contentClass: "tpl-dialog" };
 
 // --- STATE ---
 const isLoading = ref(false);
@@ -296,6 +298,7 @@ onMounted(() => {
             v-model="uji.jeniskaos"
             :items="opsi.jeniskaos"
             label="Jenis Kaos"
+            :menu-props="menuProps"
             density="compact"
             variant="outlined"
             hide-details
@@ -306,6 +309,7 @@ onMounted(() => {
           <v-combobox
             v-model="uji.lengan"
             :items="opsi.lengan"
+            :menu-props="menuProps"
             label="Lengan"
             density="compact"
             variant="outlined"
@@ -318,6 +322,7 @@ onMounted(() => {
             v-model="uji.jeniskain"
             :items="opsi.jeniskain"
             label="Jenis Kain"
+            :menu-props="menuProps"
             density="compact"
             variant="outlined"
             hide-details
@@ -483,10 +488,16 @@ onMounted(() => {
     </v-card>
 
     <!-- ── Dialog Form ──────────────────────────────────────── -->
-    <v-dialog v-model="isFormOpen" max-width="1000" persistent scrollable>
+    <v-dialog
+      v-model="isFormOpen"
+      max-width="1000"
+      persistent
+      scrollable
+      content-class="tpl-dialog"
+    >
       <v-card>
         <v-toolbar color="primary" density="compact">
-          <v-toolbar-title class="text-subtitle-2 font-weight-bold">
+          <v-toolbar-title class="font-weight-bold">
             {{ form.id ? "Ubah Template" : "Template Baru" }}
           </v-toolbar-title>
           <v-btn icon="mdi-close" @click="isFormOpen = false" />
@@ -524,6 +535,7 @@ onMounted(() => {
             <v-col cols="12" md="2">
               <v-select
                 v-model="k.field"
+                :menu-props="menuProps"
                 :items="fieldItems"
                 density="compact"
                 variant="outlined"
@@ -534,6 +546,7 @@ onMounted(() => {
             <v-col cols="12" md="2">
               <v-select
                 v-model="k.op"
+                :menu-props="menuProps"
                 :items="opItems"
                 density="compact"
                 variant="outlined"
@@ -545,6 +558,7 @@ onMounted(() => {
                 v-model="k.nilai"
                 :items="opsiByField(k.field)"
                 multiple
+                :menu-props="menuProps"
                 chips
                 closable-chips
                 density="compact"
@@ -633,9 +647,9 @@ onMounted(() => {
     </v-dialog>
 
     <!-- ── Dialog Hapus ─────────────────────────────────────── -->
-    <v-dialog v-model="isDeleteOpen" max-width="420">
+    <v-dialog v-model="isDeleteOpen" max-width="420" content-class="tpl-dialog">
       <v-card>
-        <v-card-title class="text-subtitle-2 font-weight-bold pa-4">Hapus Template</v-card-title>
+        <v-card-title class="font-weight-bold pa-4">Hapus Template</v-card-title>
         <v-card-text class="text-caption">
           Template <strong>{{ deleteTarget?.nama }}</strong> akan dihapus permanen. SO yang sudah
           dibuat tidak berubah. Kalau hanya ingin berhenti dipakai, nonaktifkan lewat tombol ubah.
@@ -660,11 +674,7 @@ onMounted(() => {
   color: rgba(0, 0, 0, 0.6);
   letter-spacing: 0.3px;
 }
-.tpl-container :deep(.v-field__input),
-.tpl-container :deep(.v-label),
-.tpl-container :deep(.v-select__selection-text) {
-  font-size: 11px !important;
-}
+
 .tpl-table :deep(th) {
   font-size: 10px !important;
   font-weight: 800 !important;
@@ -693,5 +703,32 @@ onMounted(() => {
   border-radius: 6px;
   padding: 8px 10px;
   margin: 0;
+}
+</style>
+
+<style>
+/* Non-scoped: dialog & menu dirender di overlay Vuetify, di luar komponen */
+:is(.tpl-container, .tpl-dialog) {
+  font-size: 11px;
+}
+:is(.tpl-container, .tpl-dialog)
+  :is(
+    .v-field__input,
+    .v-field-label,
+    .v-label,
+    .v-select__selection-text,
+    .v-chip,
+    .v-btn,
+    .v-list-item-title,
+    .v-toolbar-title,
+    .v-card-title,
+    .v-alert,
+    .v-messages,
+    .text-caption
+  ) {
+  font-size: 11px !important;
+}
+:is(.tpl-container, .tpl-dialog) .v-field-label--floating {
+  font-size: 10px !important;
 }
 </style>

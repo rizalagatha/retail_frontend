@@ -474,6 +474,10 @@ const menuItems: NavItem[] = [
             to: "/gudang-dc/produksi/perencanaan-produksi",
           },
           {
+            title: "Komitmen Kirim Kaosan",
+            to: "/gudang-dc/produksi/komitmen-kirim-kaosan",
+          },
+          {
             title: "Dasbor SPK Kaosan",
             to: "/gudang-dc/operasional/dasbor-spk",
           },

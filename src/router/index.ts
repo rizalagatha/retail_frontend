@@ -279,6 +279,7 @@ const MintaAccesoriesCreateView = () =>
 const MintaAccesoriesPrintView = () =>
   import("@/views/dc/operasional/MintaAccesoriesPrintView.vue");
 const PerencanaanProduksiView = () => import("@/views/dc/produksi/PerencanaanProduksiView.vue");
+const KomitmenKirimKaosanView = () => import("@/views/dc/produksi/KomitmenKirimKaosanView.vue");
 
 // --- LAPORAN & SO ---
 const LaporanListOtorisasiView = () =>
@@ -2653,6 +2654,16 @@ const routes = [
       title: "Perencanaan Produksi (PPIC)",
       requiresAuth: true,
       menuId: "254",
+    },
+  },
+  {
+    path: "/gudang-dc/produksi/komitmen-kirim-kaosan",
+    name: "KomitmenKirimKaosan",
+    component: KomitmenKirimKaosanView,
+    meta: {
+      title: "Komitmen Kirim Kaosan",
+      requiresAuth: true,
+      menuId: "255",
     },
   },
   {

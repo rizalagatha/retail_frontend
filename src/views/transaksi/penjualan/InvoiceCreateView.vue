@@ -21,6 +21,7 @@ import {
   PROMO_KF1_STICKER,
   calcKiddifyStickerQty,
   isKiddifyStickerLine,
+  PROMO_ANNIVERSARY_B3G1,
 } from "@/constants/promoConfig";
 
 import PageLayout from "@/components/PageLayout.vue";
@@ -624,7 +625,11 @@ const {
   getCabang: () => header.gudang.kode,
   getCustomerKode: () => header.customer?.kode || "",
   getCustomerNama: () => header.customer?.nama || "",
-  getActivePromoNomors: () => autoPromo.activePromos.value.map((p) => p.pro_nomor),
+  getActivePromoNomors: () =>
+    autoPromo.activePromos.value
+      .map((p) => p.pro_nomor)
+      // B3G1 hanya untuk invoice langsung, bukan invoice yang dibuat dari SO
+      .filter((nomor) => !(header.nomorSo && nomor === PROMO_ANNIVERSARY_B3G1.proNomor)),
   setProNomorFreeItem: (nomor) => {
     header.proNomorFreeItem = nomor;
   },

@@ -13,6 +13,7 @@ import { useAutoPromo } from "@/composables/useAutoPromo";
 import { useCustomerVisit } from "@/composables/useCustomerVisit";
 import { useFreeGift } from "@/composables/useFreeGift";
 import logoUrl from "@/assets/logo.png";
+import { PROMO_ANNIVERSARY_B3G1 } from "@/constants/promoConfig";
 
 import PageLayout from "@/components/PageLayout.vue";
 import CustomerSearchModal from "@/components/lookup/CustomerSearchModal.vue";
@@ -328,7 +329,11 @@ const freeGift = useFreeGift(items, {
   getCabang: () => header.value.gudang.kode,
   getCustomerKode: () => header.value.customer?.kode || "",
   getCustomerNama: () => header.value.customer?.nama || "",
-  getActivePromoNomors: () => autoPromo.activePromos.value.map((p) => p.pro_nomor),
+  getActivePromoNomors: () =>
+    autoPromo.activePromos.value
+      .map((p) => p.pro_nomor)
+      // B3G1 hanya untuk invoice langsung, tidak berlaku di SO/Penawaran
+      .filter((nomor) => nomor !== PROMO_ANNIVERSARY_B3G1.proNomor),
   setProNomorFreeItem: (nomor) => {
     header.value.proNomorFreeItem = nomor;
   },

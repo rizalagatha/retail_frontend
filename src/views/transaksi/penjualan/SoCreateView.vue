@@ -5219,8 +5219,8 @@ const stopAndOpenPriceProposal = (index: number) => {
             Silakan scan barcode barang <strong>COMBED 24S</strong> yang dipilih customer sebagai
             hadiah gratis.
             <template v-if="freeGiftCampaign === 'B3G1' && freeGiftRequiredSize">
-              Ukuran wajib <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
-              dibeli).
+              Ukuran maksimal <strong>{{ freeGiftRequiredSize }}</strong> (ukuran terkecil yang
+              dibeli), boleh lebih kecil.
             </template>
           </v-alert>
           <v-text-field

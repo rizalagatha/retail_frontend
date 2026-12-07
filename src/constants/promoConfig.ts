@@ -366,3 +366,40 @@ export const getKf1Violation = (items: (FreeGiftLine & { harga?: number })[]): s
 
   return getKf1DiscountViolation(items);
 };
+
+// --- PROMO DESEMBER KIDDIFY: FREE STICKER DTF A8 (1 sticker per pcs kaos KIDDIFY PENDEK) ---
+// WAJIB disinkronkan manual dengan PROMO_KF1_STICKER di backend invoiceFormService.js.
+export const PROMO_KF1_STICKER = {
+  proNomor: "PRO-2026-026",
+  cabang: "KF1",
+  namaContains: "KIDDIFY PENDEK",
+  stickerKode: "2500053",
+  stickerUkuran: "A8",
+  stickerBarcode: "25014784",
+} as const;
+
+interface KiddifyStickerLine {
+  kode?: string;
+  nama?: string;
+  ukuran?: string;
+  harga?: number;
+  jumlah?: number;
+  isFreeGift?: boolean;
+}
+
+// Total pcs kaos KIDDIFY PENDEK (termasuk yang berdiskon) = jatah sticker
+export const calcKiddifyStickerQty = (items: KiddifyStickerLine[]): number =>
+  items.reduce((sum, item) => {
+    if (!item.kode || item.isFreeGift) return sum;
+    const isKaos = (item.nama || "").toUpperCase().includes(PROMO_KF1_STICKER.namaContains);
+    return isKaos ? sum + (Number(item.jumlah) || 0) : sum;
+  }, 0);
+
+// Baris sticker gratis = kode 2500053 ukuran A8 berharga 0 (A8 berbayar harga normal tidak ikut)
+export const isKiddifyStickerLine = (item: KiddifyStickerLine): boolean =>
+  String(item.kode || "").trim() === PROMO_KF1_STICKER.stickerKode &&
+  String(item.ukuran || "")
+    .toUpperCase()
+    .trim() === PROMO_KF1_STICKER.stickerUkuran &&
+  Number(item.harga || 0) === 0 &&
+  !item.isFreeGift;

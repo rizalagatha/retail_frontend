@@ -17,6 +17,11 @@ import { formatRupiah } from "@/utils/formatRupiah";
 import { useAutoPromo } from "@/composables/useAutoPromo";
 import { hitungBagianDiskonInvoice } from "@/utils/diskonParsial";
 import { useFreeGift } from "@/composables/useFreeGift";
+import {
+  PROMO_KF1_STICKER,
+  calcKiddifyStickerQty,
+  isKiddifyStickerLine,
+} from "@/constants/promoConfig";
 
 import PageLayout from "@/components/PageLayout.vue";
 import CustomerSearchModal from "@/components/lookup/CustomerSearchModal.vue";
@@ -1058,6 +1063,7 @@ const onMpPackagingQtyChange = (item: MpPackagingItem) => {
 
 const removeRow = (itemToDelete: Item) => {
   const wasFreeGift = itemToDelete.isFreeGift;
+  if (isKiddifyStickerLine(itemToDelete)) kiddifyStickerRejected.value = true;
   items.value = items.value.filter((item) => item.id !== itemToDelete.id);
   if (items.value.length === 0) {
     addNewRow();
@@ -1066,6 +1072,81 @@ const removeRow = (itemToDelete: Item) => {
   if (wasFreeGift) {
     header.proNomorFreeItem = "";
     checkFreeGiftQuota();
+  }
+};
+
+// --- Free Sticker DTF A8 (promo Desember Kiddify, KF1) ---
+const kiddifyStickerRejected = ref(false); // kasir menghapus baris sticker: jangan ditambah lagi
+let isSyncingKiddifySticker = false;
+
+const syncKiddifySticker = async () => {
+  if (isSyncingKiddifySticker || header.nomorSo || isEditMode.value) return;
+  isSyncingKiddifySticker = true;
+  try {
+    const aktif =
+      header.gudang.kode === PROMO_KF1_STICKER.cabang &&
+      autoPromo.activePromos.value.some((p) => p.pro_nomor === PROMO_KF1_STICKER.proNomor);
+    const targetQty = aktif ? calcKiddifyStickerQty(items.value) : 0;
+
+    // Tidak ada kaos lagi: reset penolakan dan hapus baris sticker bila masih ada
+    if (targetQty === 0) {
+      kiddifyStickerRejected.value = false;
+      const idxHapus = items.value.findIndex((i) => isKiddifyStickerLine(i));
+      if (idxHapus !== -1) items.value.splice(idxHapus, 1);
+      return;
+    }
+    if (kiddifyStickerRejected.value) return;
+
+    const idx = items.value.findIndex((i) => isKiddifyStickerLine(i));
+    if (idx !== -1) {
+      if (items.value[idx].jumlah !== targetQty) {
+        items.value[idx].jumlah = targetQty;
+        items.value[idx].total = 0;
+      }
+      return;
+    }
+
+    const { data: product } = await api.get(
+      `/invoice-form/by-barcode/${PROMO_KF1_STICKER.stickerBarcode}`,
+      { params: { gudang: header.gudang.kode } }
+    );
+
+    // Data bisa berubah selama menunggu API: cek ulang agar tidak dobel
+    if (kiddifyStickerRejected.value || items.value.some((i) => isKiddifyStickerLine(i))) return;
+    const qtyTerbaru = calcKiddifyStickerQty(items.value);
+    if (qtyTerbaru === 0) return;
+
+    const newItem: Item = {
+      id: Date.now() + Math.random(),
+      kode: product.kode,
+      nama: `${product.nama} (FREE PROMO)`,
+      ukuran: product.ukuran,
+      stok: product.stok,
+      jumlah: qtyTerbaru,
+      harga: 0,
+      diskonPersen: 0,
+      diskonRp: 0,
+      total: 0,
+      barcode: product.barcode,
+      qtyso: 0,
+      kategori: product.kategori || "",
+      promo: PROMO_KF1_STICKER.proNomor,
+      terhitungPromo: false,
+      _isHargaEditable: false,
+    };
+
+    const emptyIdx = items.value.findIndex((i) => !i.kode);
+    if (emptyIdx !== -1) {
+      items.value.splice(emptyIdx, 0, newItem);
+    } else {
+      items.value.push(newItem);
+    }
+    addNewRow();
+    jumpToLastPage();
+  } catch (error) {
+    console.warn("Gagal menambah free Sticker A8:", error);
+  } finally {
+    isSyncingKiddifySticker = false;
   }
 };
 
@@ -3378,9 +3459,17 @@ watch(
     if (!header.nomorSo) {
       autoPromo.debouncedEvaluate();
       debouncedCheckFreeGiftQuota();
+      syncKiddifySticker();
     }
   },
   { deep: true }
+);
+
+watch(
+  () => autoPromo.activePromos.value,
+  () => {
+    syncKiddifySticker();
+  }
 );
 
 // Jika ada DP tambahan dihubungkan

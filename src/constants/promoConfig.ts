@@ -200,7 +200,7 @@ export const calcFreeGiftEligibleSubtotal = (
 // --- ANNIVERSARY 7 TAHUN: BUY 3 GET 1 (7-13 Des 2026) ---
 // WAJIB disinkronkan manual dengan PROMO_B3G1 di invoiceFormService.js
 export const PROMO_ANNIVERSARY_B3G1 = {
-  proNomor: "PRO-2026-0XX", // <- isi dari hasil SQL
+  proNomor: "PRO-2026-023",
   minPaidQty: 3,
 } as const;
 

@@ -1047,11 +1047,12 @@ const loadDataForEdit = async (nomor: string, silent = false) => {
       // Diskon dasar dihitung dari P1% × bruto, jangan simpan manual base
       baseManualDiscountRp.value = 0;
     } else if (p2Db > 0 && p2Db < 100 && dbCombined > 0) {
-      // combined = base + p2 × (bruto − base)  =>  base = (combined − p2 × bruto) / (1 − p2)
-      baseManualDiscountRp.value = Math.max(
-        0,
-        Math.round((dbCombined - (p2Db / 100) * brutoDb) / (1 - p2Db / 100))
-      );
+      const mapsOnlyRp = Math.round((p2Db / 100) * brutoDb);
+      // Selisih <= 1 hanya artefak pembulatan diskon gabungan, bukan diskon dasar manual
+      baseManualDiscountRp.value =
+        Math.abs(dbCombined - mapsOnlyRp) <= 1
+          ? 0
+          : Math.max(0, Math.round((dbCombined - (p2Db / 100) * brutoDb) / (1 - p2Db / 100)));
     } else {
       baseManualDiscountRp.value = dbCombined;
     }
@@ -2618,7 +2619,13 @@ const onPriceProposalSelected = async (proposal: { nomor: string }) => {
 const applyDefaultDiscount = async () => {
   if (header.value.penawaran) return;
 
-  if (header.value.nomorPromo) {
+  // Maps (PRO-2026-003) boleh digabung dengan diskon member, jadi tidak memblokir P1.
+  // Hanya promo lain (bulanan/otomatis) yang menggantikan diskon member.
+  const nomorPromoNonMaps = (header.value.nomorPromo || "")
+    .split(",")
+    .map((n) => n.trim())
+    .filter((n) => n !== "" && n !== "PRO-2026-003");
+  if (nomorPromoNonMaps.length > 0) {
     footer.value.diskonPersen1 = 0;
     return;
   }
@@ -3575,8 +3582,20 @@ const closePromoDialog = () => {
   lastSuggestedPromo.value = pendingPromoData.nomor;
 };
 
-const handleOpenDiscountModal = () => {
+const handleOpenDiscountModal = async () => {
   if (isReadonly.value) return;
+
+  // SO lama yang tersimpan saat bug (P1 terhapus karena Maps): hitung ulang diskon member
+  // hanya bila belum ada P1, belum ada diskon Rp manual, dan SO belum punya invoice.
+  if (
+    isEditMode.value &&
+    !isAppendOnly.value &&
+    (Number(footer.value.diskonPersen1) || 0) === 0 &&
+    baseManualDiscountRp.value === 0
+  ) {
+    await applyDefaultDiscount();
+    calculateTotals();
+  }
 
   // Jika Maps atau Promo Bulanan sudah aktif, LANGSUNG BUKA MODAL tanpa nanya lagi!
   if (header.value.nomorPromo || footer.value.diskonPersen2 > 0) {

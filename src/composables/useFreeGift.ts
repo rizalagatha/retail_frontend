@@ -214,7 +214,7 @@ export function useFreeGift<T extends FreeGiftItemLike>(
           }
           if (!isB3g1GiftSizeAllowed(product.ukuran, items.value as never)) {
             reject(
-              `Ukuran hadiah harus ${getB3g1SmallestSize(
+              `Ukuran hadiah maksimal ${getB3g1SmallestSize(
                 items.value as never
               )} (ukuran terkecil yang dibeli), bukan ${product.ukuran}.`
             );

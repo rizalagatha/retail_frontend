@@ -286,7 +286,8 @@ export const isB3g1GiftSizeAllowed = (giftUkuran: string, items: FreeGiftLine[])
   const smallestRank = getSizeRank(smallest);
   // Ukuran tak dikenal (rank 999) dibandingkan sebagai teks, bukan sebagai rank
   if (giftRank === 999 || smallestRank === 999) return gift === smallest;
-  return giftRank === smallestRank;
+  // Hadiah boleh sama dengan ukuran terkecil yang dibeli atau lebih kecil
+  return giftRank <= smallestRank;
 };
 
 // Tidak bisa digabung Maps 5% / Diskon Member: barang COMBED 24S berbayar tidak boleh punya diskon

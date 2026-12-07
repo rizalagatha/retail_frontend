@@ -372,11 +372,27 @@ export const getKf1Violation = (items: (FreeGiftLine & { harga?: number })[]): s
 export const PROMO_KF1_STICKER = {
   proNomor: "PRO-2026-026",
   cabang: "KF1",
-  namaContains: "KIDDIFY PENDEK",
   stickerKode: "2500053",
   stickerUkuran: "A8",
   stickerBarcode: "25014784",
 } as const;
+
+// Celup/celana yang TIDAK dapat sticker (cocokkan sebagai bagian dari nama, huruf besar)
+const KF1_STICKER_EXCLUDE_NAMA: readonly string[] = [
+  "KIDDIFY LEGGING",
+  "KIDDIFY LONG 7/8 PANT",
+  "KIDDIFY SHORT PANT",
+];
+
+// Kode sticker DTF sendiri tidak boleh memicu sticker gratis lagi
+const KF1_STICKER_KODES: readonly string[] = ["2500053", "2500060"];
+
+export const isKiddifyStickerEligibleLine = (item: KiddifyStickerLine): boolean => {
+  if (!item.kode || item.isFreeGift) return false;
+  if (KF1_STICKER_KODES.includes(String(item.kode).trim())) return false;
+  const nama = (item.nama || "").toUpperCase();
+  return !KF1_STICKER_EXCLUDE_NAMA.some((x) => nama.includes(x));
+};
 
 interface KiddifyStickerLine {
   kode?: string;
@@ -389,11 +405,9 @@ interface KiddifyStickerLine {
 
 // Total pcs kaos KIDDIFY PENDEK (termasuk yang berdiskon) = jatah sticker
 export const calcKiddifyStickerQty = (items: KiddifyStickerLine[]): number =>
-  items.reduce((sum, item) => {
-    if (!item.kode || item.isFreeGift) return sum;
-    const isKaos = (item.nama || "").toUpperCase().includes(PROMO_KF1_STICKER.namaContains);
-    return isKaos ? sum + (Number(item.jumlah) || 0) : sum;
-  }, 0);
+  items
+    .filter(isKiddifyStickerEligibleLine)
+    .reduce((sum, i) => sum + Math.max(0, Number(i.jumlah) || 0), 0);
 
 // Baris sticker gratis = kode 2500053 ukuran A8 berharga 0 (A8 berbayar harga normal tidak ikut)
 export const isKiddifyStickerLine = (item: KiddifyStickerLine): boolean =>

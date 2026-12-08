@@ -61,6 +61,9 @@ const emit = defineEmits<{
 const THEME_RED: Record<string, string> = {
   "--panel-accent": "#b71c1c",
   "--panel-accent-rgb": "183, 28, 28",
+  "--panel-accent-dark": "#8e0000",
+  "--panel-price": "#1f1a19",
+  "--panel-stok-nol": "#b26a00",
   "--v-theme-primary": "183, 28, 28",
   "--v-theme-on-primary": "255, 255, 255",
 };
@@ -133,6 +136,13 @@ const hasMore = computed(() => items.value.length < totalItems.value);
 
 // Pilihan ukuran & qty aktif per kode barang (sementara, sebelum ditekan "Tambah")
 const activeSelection = reactive<Record<string, { ukuran: string; qty: number }>>({});
+
+// Qty yang sudah dikirim ke form selama panel ini terbuka (reset tiap dibuka)
+const addedQty = reactive<Record<string, number>>({});
+const totalAdded = computed(() => Object.values(addedQty).reduce((sum, q) => sum + q, 0));
+const resetAdded = () => {
+  Object.keys(addedQty).forEach((k) => delete addedQty[k]);
+};
 
 let searchTimeout: ReturnType<typeof setTimeout>;
 let requestId = 0;
@@ -282,6 +292,7 @@ watch(
   () => props.modelValue,
   (visible) => {
     if (visible) {
+      resetAdded();
       search.value = "";
       activeKategori.value = "SEMUA";
       fetchItems(true);
@@ -378,6 +389,27 @@ const changeQty = (kode: string, delta: number) => {
   sel.qty = Math.max(1, (sel.qty || 1) + delta);
 };
 
+const onQtyInput = (kode: string, e: Event) => {
+  const sel = activeSelection[kode];
+  if (!sel) return;
+  const n = Math.floor(Number((e.target as HTMLInputElement).value));
+  if (Number.isFinite(n) && n >= 1) sel.qty = n;
+};
+
+// Kolom dikosongkan saat mengetik tidak langsung dipaksa 1; dinormalkan saat blur
+const onQtyBlur = (kode: string, e: Event) => {
+  (e.target as HTMLInputElement).value = String(activeSelection[kode]?.qty || 1);
+};
+
+const selectOnFocus = (e: FocusEvent) => {
+  (e.target as HTMLInputElement).select();
+};
+
+const resetFilter = () => {
+  search.value = "";
+  activeKategori.value = "SEMUA";
+};
+
 const getSelectedVariant = (product: PanelProduct): SizeVariant | null => {
   const sel = activeSelection[product.kode];
   if (!sel) return null;
@@ -408,6 +440,7 @@ const addToCart = (product: PanelProduct) => {
   if (!props.lookupOnly) {
     toast.success(`${product.nama} (${variant.ukuran}) x${sel.qty} ditambahkan.`);
   }
+  addedQty[product.kode] = (addedQty[product.kode] || 0) + (sel.qty || 1);
   sel.qty = 1;
 };
 
@@ -441,6 +474,7 @@ const close = () => {
   <v-navigation-drawer
     :model-value="modelValue"
     @update:model-value="(v) => emit('update:modelValue', v)"
+    @keydown.esc="close"
     location="right"
     temporary
     :width="drawerWidth"
@@ -448,19 +482,26 @@ const close = () => {
     class="product-side-panel"
   >
     <div class="panel-header">
-      <v-btn icon="mdi-arrow-left" variant="text" size="small" color="white" @click="close" />
       <span class="panel-title">Pilih Produk</span>
-      <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="close" />
+      <span v-if="totalAdded > 0" class="panel-count">{{ totalAdded }} pcs ditambahkan</span>
+      <v-btn
+        icon="mdi-close"
+        variant="text"
+        size="small"
+        color="white"
+        title="Tutup (Esc)"
+        @click="close"
+      />
     </div>
 
     <div class="panel-search pa-3">
       <v-text-field
         v-model="search"
+        class="panel-search-field"
         placeholder="Cari kode / nama barang..."
         prepend-inner-icon="mdi-magnify"
-        variant="solo"
+        variant="outlined"
         density="compact"
-        flat
         hide-details
         clearable
         autofocus
@@ -497,11 +538,25 @@ const close = () => {
 
     <div ref="panelListRef" class="panel-list" @scroll="onPanelScroll">
       <div v-if="isLoading && items.length === 0" class="text-center pa-8">
-        <v-progress-circular indeterminate color="primary" />
+        <v-progress-circular indeterminate class="panel-spinner" />
       </div>
-      <div v-else-if="items.length === 0" class="text-center pa-8 text-medium-emphasis">
-        <v-icon size="40" class="mb-2">mdi-package-variant-remove</v-icon>
-        <div class="text-caption">Produk tidak ditemukan.</div>
+      <div v-else-if="items.length === 0" class="empty-state">
+        <v-icon size="40" class="empty-icon">mdi-package-variant-remove</v-icon>
+        <div class="empty-title">
+          {{
+            search.trim() ? `Tidak ada produk untuk "${search.trim()}"` : "Produk tidak ditemukan"
+          }}
+        </div>
+        <div class="empty-text">Periksa ejaan, atau coba kata kunci dan kategori lain.</div>
+        <v-btn
+          v-if="search || activeKategori !== 'SEMUA'"
+          class="btn-reset"
+          variant="tonal"
+          size="small"
+          @click="resetFilter"
+        >
+          Reset pencarian
+        </v-btn>
       </div>
 
       <div
@@ -527,6 +582,9 @@ const close = () => {
           <div class="product-info">
             <div class="product-kode">{{ product.kode }}</div>
             <div class="product-nama">{{ product.nama }}</div>
+            <div v-if="addedQty[product.kode]" class="added-chip">
+              Ditambahkan: {{ addedQty[product.kode] }} pcs
+            </div>
             <div
               v-if="focusedKode === product.kode && product.isPromo && product.namaPromo"
               class="product-promo-info"
@@ -579,7 +637,7 @@ const close = () => {
                     v-for="size in product.sizes"
                     :key="'store-' + size.ukuran"
                     class="stok-cell"
-                    :class="size.stokStore <= 0 ? 'text-error' : 'text-success'"
+                    :class="size.stokStore <= 0 ? 'stok-habis' : 'stok-ada'"
                   >
                     {{ size.stokStore }}
                   </div>
@@ -592,7 +650,7 @@ const close = () => {
                     v-for="size in product.sizes"
                     :key="'dc-' + size.ukuran"
                     class="stok-cell"
-                    :class="size.stokDc <= 0 ? 'text-error' : 'text-success'"
+                    :class="size.stokDc <= 0 ? 'stok-habis' : 'stok-ada'"
                   >
                     {{ size.stokDc }}
                   </div>
@@ -606,9 +664,20 @@ const close = () => {
                   icon="mdi-minus"
                   size="x-small"
                   variant="outlined"
+                  :disabled="(activeSelection[product.kode]?.qty || 1) <= 1"
                   @click.stop="changeQty(product.kode, -1)"
                 />
-                <span class="qty-value">{{ activeSelection[product.kode]?.qty || 1 }}</span>
+                <input
+                  class="qty-input"
+                  type="number"
+                  min="1"
+                  :value="activeSelection[product.kode]?.qty || 1"
+                  @click.stop
+                  @focus="selectOnFocus"
+                  @input="onQtyInput(product.kode, $event)"
+                  @blur="onQtyBlur(product.kode, $event)"
+                  @keydown.enter.prevent.stop="addToCart(product)"
+                />
                 <v-btn
                   icon="mdi-plus"
                   size="x-small"
@@ -617,7 +686,8 @@ const close = () => {
                 />
               </div>
               <v-btn
-                color="primary"
+                class="btn-tambah"
+                variant="flat"
                 size="small"
                 prepend-icon="mdi-cart-plus"
                 @click.stop="addToCart(product)"
@@ -630,7 +700,7 @@ const close = () => {
       </div>
 
       <div v-if="isLoading && items.length > 0" class="text-center pa-4">
-        <v-progress-circular indeterminate size="24" color="primary" />
+        <v-progress-circular indeterminate size="24" class="panel-spinner" />
       </div>
 
       <div
@@ -649,14 +719,17 @@ const close = () => {
 .product-side-panel {
   --panel-accent: #0d47a1;
   --panel-accent-rgb: 13, 71, 161;
+  --panel-accent-dark: #0d47a1;
+  --panel-price: #0d47a1;
+  --panel-stok-nol: rgb(var(--v-theme-error));
 }
 
 .panel-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 8px;
-  background: var(--panel-accent);
+  padding: 10px 8px 10px 16px;
+  background: linear-gradient(135deg, var(--panel-accent), var(--panel-accent-dark));
   flex-shrink: 0;
 }
 
@@ -665,6 +738,16 @@ const close = () => {
   font-weight: 700;
   font-size: 15px;
   flex-grow: 1;
+}
+
+.panel-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: white;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-search,
@@ -797,7 +880,7 @@ const close = () => {
 .harga-value {
   font-size: 13px;
   font-weight: 800;
-  color: var(--panel-accent);
+  color: var(--panel-price);
 }
 
 .size-label {
@@ -986,5 +1069,122 @@ const close = () => {
 .promo-tanggal-text {
   font-size: 9px;
   color: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+/* ===== Tema: pencarian, chip, spinner ===== */
+.panel-search-field :deep(.v-field) {
+  border-radius: 8px;
+  font-size: 12px;
+  background-color: rgba(var(--panel-accent-rgb), 0.03) !important;
+  box-shadow: none !important;
+}
+
+.panel-search-field :deep(.v-field__outline) {
+  color: var(--panel-accent);
+  --v-field-border-opacity: 0.3;
+}
+
+.panel-search-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.chip-item:not(.chip-active):not(.chip-promo):not(.chip-terlaris) {
+  background: rgba(var(--panel-accent-rgb), 0.08) !important;
+  color: var(--panel-accent) !important;
+}
+
+.panel-spinner {
+  color: var(--panel-accent);
+}
+
+/* ===== Stok ===== */
+.stok-ada {
+  color: rgb(var(--v-theme-success));
+}
+
+.stok-habis {
+  color: var(--panel-stok-nol);
+}
+
+/* ===== Qty + tombol tambah ===== */
+.qty-stepper :deep(.v-btn) {
+  color: var(--panel-accent) !important;
+}
+
+.qty-input {
+  width: 44px;
+  height: 26px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(var(--panel-accent-rgb), 0.3);
+  border-radius: 6px;
+  background: rgba(var(--panel-accent-rgb), 0.03);
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.qty-input::-webkit-inner-spin-button,
+.qty-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.qty-input:focus {
+  outline: none;
+  border-color: var(--panel-accent);
+}
+
+.btn-tambah {
+  background: linear-gradient(135deg, var(--panel-accent), var(--panel-accent-dark)) !important;
+  color: #ffffff !important;
+}
+
+.btn-tambah:focus-visible {
+  outline: 2px solid var(--panel-accent);
+  outline-offset: 2px;
+}
+
+.added-chip {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--panel-accent);
+  background: rgba(var(--panel-accent-rgb), 0.08);
+  border-radius: 999px;
+}
+
+/* ===== Empty state ===== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.empty-icon {
+  color: rgba(var(--panel-accent-rgb), 0.35);
+}
+
+.empty-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.empty-text {
+  max-width: 300px;
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+.btn-reset {
+  margin-top: 8px;
+  background: rgba(var(--panel-accent-rgb), 0.08) !important;
+  color: var(--panel-accent) !important;
 }
 </style>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch, PropType } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, PropType } from "vue";
 import { useToast } from "vue-toastification";
 import api from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
+import { useAuthPolling } from "@/composables/useAuthPolling";
 import { useRouter } from "vue-router";
 import RekeningSearchModal from "../lookup/RekeningSearchModal.vue";
 import AuthorizationModal from "@/components/modal/AuthorizationModal.vue";
@@ -147,6 +149,8 @@ const emit = defineEmits(["close", "save-success"]);
 
 const toast = useToast();
 const router = useRouter();
+const authStore = useAuthStore();
+const { startGlobalPolling } = useAuthPolling();
 
 const { isVisitDialogVisible, checkAndPromptVisit, handleSelectVisit, handleCancelVisit } =
   useCustomerVisit();
@@ -529,6 +533,115 @@ onMounted(() => {
   fetchPackaging();
 });
 
+// --- KPR: ACC Manager di latar belakang (invoice piutang) ---
+// State ACC disimpan di authPins milik halaman induk, jadi tidak hilang kalau modal ditutup.
+// Backend yang memverifikasi ACC saat simpan (sekali pakai, tertaut ke nomor invoice).
+interface KprAuthPins {
+  authPiutang: string;
+  authPiutangKey: string;
+  authPiutangNominal: number;
+  authPiutangPending: string;
+  authPiutangPendingKey: string;
+}
+
+const KPR_TOLERANSI_RP = 500;
+const kprPins = props.authPins as KprAuthPins;
+const isKprInvoice = computed(() => props.invoiceHeader.gudang?.kode === "KPR");
+const isWaitingAuth = ref(false);
+let isUnmounted = false;
+onBeforeUnmount(() => {
+  isUnmounted = true;
+});
+
+// true = ACC sudah ada, boleh simpan sekarang. false = permintaan dikirim / masih menunggu.
+const mintaAccKpr = async (sisaTagihan: number): Promise<boolean> => {
+  const customerKode = props.invoiceHeader.customer?.kode || "";
+  const nomorRef = props.invoiceHeader.nomorSo || "";
+  const key = `PIUTANG ${customerKode} ${nomorRef || "-"}`;
+
+  // 1. ACC sudah disetujui dan nominalnya masih cukup
+  if (
+    kprPins.authPiutang &&
+    kprPins.authPiutangKey === key &&
+    kprPins.authPiutangNominal + KPR_TOLERANSI_RP >= sisaTagihan
+  ) {
+    return true;
+  }
+
+  // 2. Permintaan untuk invoice ini masih berjalan: jangan kirim ulang
+  if (kprPins.authPiutangPending && kprPins.authPiutangPendingKey === key) {
+    isWaitingAuth.value = true;
+    return false;
+  }
+
+  // 3. Kirim permintaan baru
+  const overLimit = isPiutangOverLimit.value;
+  const keterangan = [
+    overLimit ? "Invoice KPR melebihi limit piutang" : "Invoice KPR piutang (belum lunas)",
+    `Cust: ${props.invoiceHeader.customer?.nama || "-"}`,
+    nomorRef ? `Ref: ${nomorRef}` : "Tanpa referensi SO/SJ",
+    `Sisa tagihan: ${formatRupiah(sisaTagihan)}`,
+    ...(overLimit
+      ? [
+          `Limit: ${formatRupiah(props.customerLimit)}`,
+          `Piutang berjalan + invoice ini: ${formatRupiah(
+            props.customerDebt + props.totals.grandTotal
+          )}`,
+        ]
+      : []),
+  ].join("\n");
+
+  try {
+    const res = await api.post<{ authNomor: string }>("/auth-pin/request", {
+      transaksi: key,
+      jenis: overLimit ? "LIMIT_PIUTANG" : "PIUTANG",
+      keterangan,
+      nominal: sisaTagihan,
+      cabang: authStore.user?.cabang,
+      user: authStore.user?.kode,
+      barcode: "",
+      target_cabang: "",
+    });
+    const authNomor = res.data.authNomor;
+
+    kprPins.authPiutang = "";
+    kprPins.authPiutangPending = authNomor;
+    kprPins.authPiutangPendingKey = key;
+    isWaitingAuth.value = true;
+
+    startGlobalPolling(
+      authNomor,
+      async (status) => {
+        if (kprPins.authPiutangPending === authNomor) {
+          kprPins.authPiutangPending = "";
+          kprPins.authPiutangPendingKey = "";
+        }
+        if (status === "APPROVED") {
+          kprPins.authPiutang = authNomor;
+          kprPins.authPiutangKey = key;
+          kprPins.authPiutangNominal = sisaTagihan;
+          // Simpan otomatis hanya kalau pengguna masih menunggu di modal ini
+          if (!isUnmounted && isWaitingAuth.value) {
+            isWaitingAuth.value = false;
+            await executeSave();
+          }
+        } else if (!isUnmounted) {
+          isWaitingAuth.value = false;
+        }
+      },
+      {
+        pesanDisetujui: (approver) =>
+          `Invoice piutang ${props.invoiceHeader.customer?.nama || ""} disetujui ${approver}.`,
+        pesanDitolak: "ACC invoice piutang ditolak. Invoice tidak bisa disimpan.",
+      }
+    );
+  } catch (error: unknown) {
+    const err = error as AxiosError<{ message?: string }>;
+    toast.error(err.response?.data?.message || "Gagal mengirim permintaan ACC Manager.");
+  }
+  return false;
+};
+
 // [UPDATE] Handle Final Save
 const handleFinalSave = async () => {
   // [BARU] VALIDASI WAJIB PILIH PACKAGING JIKA STOK TERSEDIA
@@ -546,7 +659,7 @@ const handleFinalSave = async () => {
   }
 
   // [BARU] 1. VALIDASI LIMIT PIUTANG DISTRIBUTOR
-  if (isPiutangOverLimit.value) {
+  if (isPiutangOverLimit.value && !isKprInvoice.value) {
     const totalTagihan = props.customerDebt + props.totals.grandTotal;
     const info = `Limit: ${formatRupiah(props.customerLimit)}\nTotal Piutang: ${formatRupiah(
       totalTagihan
@@ -611,6 +724,14 @@ const handleFinalSave = async () => {
 
   if (totalBayarSekarang < totalTagihanFinal) {
     const sisaTagihan = totalTagihanFinal - totalBayarSekarang;
+
+    // KPR: ACC di latar belakang, diverifikasi backend saat simpan
+    if (isKprInvoice.value) {
+      payment.pinBelumLunas = "";
+      temporaryPin.value = "";
+      if (await mintaAccKpr(sisaTagihan)) await executeSave();
+      return;
+    }
 
     requestAuthorization(
       "Otorisasi Invoice Belum Lunas",
@@ -912,6 +1033,7 @@ const executeSave = async () => {
   } catch (error: unknown) {
     const axiosError = error as AxiosError<{ message?: string }>;
     toast.error(axiosError.response?.data?.message || "Gagal menyimpan invoice.");
+    isSaving.value = false; // tanpa ini tombol macet kalau ada PIN/ACC dan save gagal
   } finally {
     if (temporaryPin.value === "") {
       // Indikator sederhana bahwa proses selesai (error/batal), buka kunci
@@ -1881,6 +2003,19 @@ watch(
       @close="handleAuthClose"
       @success="handleAuthSuccess"
     />
+    <v-dialog v-model="isWaitingAuth" max-width="380" persistent>
+      <v-card class="pa-4 text-center">
+        <v-progress-circular indeterminate color="red-darken-4" class="mb-3" />
+        <div class="text-subtitle-2 font-weight-bold">Menunggu ACC Manager</div>
+        <div class="text-caption mt-2">
+          Invoice belum tersimpan dan akan tersimpan otomatis begitu disetujui. Anda boleh menutup
+          jendela ini, ACC tetap diproses. Setelah disetujui, tekan Simpan lagi.
+        </div>
+        <v-card-actions class="justify-center mt-2">
+          <v-btn variant="text" @click="isWaitingAuth = false">Tutup</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <PrintOptionModal
       v-if="isPrintOptionVisible"
       :options="['a4', 'kasir', 'wa']"

@@ -2960,6 +2960,7 @@ onMounted(async () => {
             @close="isGudangSearchVisible = false" @gudang-selected="onGudangSelected" /> -->
     <ProductSidePanel
       v-model="isProductPanelVisible"
+      theme="red"
       :gudang="header.gudang.kode"
       @products-added="onPanelProductsAdded"
     />

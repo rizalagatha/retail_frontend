@@ -13,6 +13,8 @@ import axios from "axios";
 import { formatRupiah } from "@/utils/formatRupiah";
 import { useAutoPromo } from "@/composables/useAutoPromo";
 import { useCustomerVisit } from "@/composables/useCustomerVisit";
+import { useAuthPolling } from "@/composables/useAuthPolling";
+import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
 import { useFreeGift } from "@/composables/useFreeGift";
 import { PROMO_ANNIVERSARY_B3G1 } from "@/constants/promoConfig";
 
@@ -389,6 +391,84 @@ const isLoading = ref(true);
 const isSaving = ref(false);
 const isInitialLoad = ref(false);
 const isSavingDisabled = ref(false);
+// --- KPR: SO jadi dasar invoice, cek limit piutang + ACC Manager saat simpan ---
+const KPR_GUDANG = "KPR";
+// Harus sama dengan KPR_SO_MULAI_BERLAKU di soFormService.js
+const KPR_SO_MULAI_BERLAKU = "2026-12-10";
+
+interface KprInfo {
+  perluAcc: boolean;
+  alasan: "TANPA_LIMIT" | "OVER_LIMIT" | null;
+  limit: number;
+  piutang: number;
+  terbuka: number;
+  nominal: number;
+  pemakaian: number;
+}
+
+const { startGlobalPolling } = useAuthPolling();
+const isWaitingKprAuth = ref(false);
+const statusAccKpr = ref<"MENUNGGU" | "ACC" | "DITOLAK" | null>(null);
+
+const isSoKpr = computed(
+  () => header.value.gudang?.kode === KPR_GUDANG && header.value.tanggal >= KPR_SO_MULAI_BERLAKU
+);
+
+// calculateTotals selalu mengisi statusSo = "AKTIF", jadi status ACC KPR ditampilkan terpisah
+const statusSoTampil = computed(() => {
+  if (isSoKpr.value && statusAccKpr.value === "MENUNGGU") return "MENUNGGU ACC";
+  if (isSoKpr.value && statusAccKpr.value === "DITOLAK") return "DITOLAK (PASIF)";
+  return header.value.statusSo;
+});
+
+const keBrowseSo = () => {
+  isWaitingKprAuth.value = false;
+  router.back();
+};
+
+const requestKprAuth = async (soNomor: string, kpr: KprInfo) => {
+  const alasan =
+    kpr.alasan === "TANPA_LIMIT" ? "Customer tanpa limit piutang" : "Melebihi limit piutang";
+  try {
+    const res = await api.post<{ authNomor: string }>("/auth-pin/request", {
+      transaksi: soNomor,
+      jenis: "SO_KPR",
+      keterangan: `SO KPR ${soNomor}\nCust: ${
+        header.value.customer?.nama || "-"
+      }\n${alasan}\nLimit: ${formatRupiah(kpr.limit)}\nPiutang: ${formatRupiah(
+        kpr.piutang
+      )}\nSO terbuka lain: ${formatRupiah(kpr.terbuka)}\nSO ini: ${formatRupiah(
+        kpr.nominal
+      )}\nPemakaian: ${formatRupiah(kpr.pemakaian)}`,
+      nominal: kpr.nominal,
+      cabang: authStore.user?.cabang,
+      user: authStore.user?.kode,
+      barcode: "",
+      target_cabang: "",
+    });
+
+    statusAccKpr.value = "MENUNGGU";
+    isWaitingKprAuth.value = true;
+    startGlobalPolling(
+      res.data.authNomor,
+      (status) => {
+        statusAccKpr.value = status === "APPROVED" ? "ACC" : "DITOLAK";
+        // Hanya pindah kalau pengguna masih melihat dialog
+        if (isWaitingKprAuth.value) keBrowseSo();
+      },
+      {
+        pesanDisetujui: (approver) => `SO ${soNomor} disetujui ${approver} dan sudah aktif.`,
+        pesanDitolak: `SO ${soNomor} ditolak dan tetap pasif. Perbaiki lalu simpan ulang.`,
+      }
+    );
+  } catch {
+    toast.warning(
+      `SO ${soNomor} tersimpan (pasif), tetapi permintaan ACC gagal terkirim. Buka SO ini lalu simpan ulang untuk mengirim ulang.`
+    );
+    router.back();
+  }
+};
+
 // SO yang sudah punya invoice / readonly: customer, PPN, dan penawaran dikunci
 const isHeaderLocked = computed(() => isReadonly.value || isAppendOnly.value);
 // SO sudah punya invoice: hanya boleh menambah baris baru
@@ -1063,12 +1143,16 @@ const loadDataForEdit = async (nomor: string, silent = false) => {
     }
 
     // ===== EDIT PERMISSION CHECK =====
+    statusAccKpr.value = headerData.statusAccKpr ?? null;
     if (!headerData.canEdit) {
       if (headerData.hanyaTambah) {
         isAppendOnly.value = true;
         toast.info(
           "SO ini sudah punya invoice. Baris yang sudah ditagih terkunci (qty hanya bisa diubah di atas qty ditagih). Customer, PPN, dan penawaran juga dikunci. Baris yang belum ditagih masih bisa diubah atau dihapus, dan Anda bisa menambah barang atau sablon."
         );
+      } else if (headerData.statusAccKpr === "MENUNGGU") {
+        isSavingDisabled.value = true;
+        toast.warning("SO ini menunggu ACC Manager dan tidak bisa diubah sampai diproses.");
       } else {
         isSavingDisabled.value = true;
         toast.warning("SO ini sudah ditutup, data tidak bisa diubah.");
@@ -1738,8 +1822,8 @@ const save = async () => {
     if (!confirmed) return;
   }
 
-  // --- 5. Validasi DP Mengikat (Wajib sebelum simpan) ---
-  if (!header.value.isMarketplace && !footer.value.pinTanpaDp) {
+  // --- 5. Validasi DP Mengikat (KPR tidak dicek DP; gantinya limit piutang di server) ---
+  if (!header.value.isMarketplace && !isSoKpr.value && !footer.value.pinTanpaDp) {
     if (footer.value.totalDp < footer.value.minimalDp) {
       showConfirmation(() => {
         openDpAuthorization();
@@ -1778,6 +1862,11 @@ const save = async () => {
 };
 
 const saveAndConvertToInvoice = async () => {
+  // SO KPR yang belum di-ACC (atau ditolak) tidak boleh dijadikan invoice
+  if (statusAccKpr.value === "MENUNGGU" || statusAccKpr.value === "DITOLAK") {
+    toast.error("SO ini belum aktif (menunggu atau ditolak ACC), belum bisa dijadikan invoice.");
+    return;
+  }
   // SO yang sudah punya invoice terkunci (tidak bisa disimpan ulang): langsung ke invoice berikutnya
   if (isSavingDisabled.value && header.value.nomor) {
     router.push({
@@ -1878,6 +1967,13 @@ const executeSave = async (tipeKunjungan: "STORE" | "WA" | null = null) => {
       } catch {
         toast.warning("SO tersimpan, tapi bukti ulasan gagal diunggah. Upload manual nanti.");
       }
+    }
+
+    // KPR: SO tersimpan pasif dan butuh ACC (over limit atau tanpa limit)
+    const kpr = response.data.kpr as KprInfo | null | undefined;
+    if (kpr?.perluAcc && soNomor) {
+      await requestKprAuth(soNomor, kpr);
+      return; // jangan lanjut ke invoice atau dialog cetak
     }
 
     if (soNomor) {
@@ -4426,13 +4522,19 @@ const stopAndOpenPriceProposal = (index: number) => {
           <v-alert
             density="compact"
             variant="tonal"
-            :color="header.statusSo === 'AKTIF' ? 'success' : 'error'"
+            :color="
+              statusSoTampil === 'AKTIF'
+                ? 'success'
+                : statusSoTampil === 'MENUNGGU ACC'
+                ? 'warning'
+                : 'error'
+            "
             class="mb-2 d-flex align-center"
           >
-            Status SO: <strong class="ml-1">{{ header.statusSo }}</strong>
+            Status SO: <strong class="ml-1">{{ statusSoTampil }}</strong>
             <v-spacer />
             <div class="text-caption font-weight-bold text-center">
-              {{ minimalDpText }}
+              {{ isSoKpr ? "Limit piutang dicek saat simpan" : minimalDpText }}
             </div>
           </v-alert>
         </div>
@@ -4852,7 +4954,10 @@ const stopAndOpenPriceProposal = (index: number) => {
                     </v-btn>
                   </v-col>
 
-                  <v-col cols="6" v-if="footer.totalDp < footer.minimalDp && !footer.pinTanpaDp">
+                  <v-col
+                    cols="6"
+                    v-if="footer.totalDp < footer.minimalDp && !footer.pinTanpaDp && !isSoKpr"
+                  >
                     <v-btn
                       block
                       color="orange"
@@ -5077,6 +5182,7 @@ const stopAndOpenPriceProposal = (index: number) => {
       @select="handleSelectVisit"
       @cancel="handleCancelVisit"
     />
+    <AuthWaitingDialog :model-value="isWaitingKprAuth" @tutup="keBrowseSo" />
 
     <v-dialog v-model="isConfirmDialogVisible" max-width="400px" persistent>
       <v-card>

@@ -66,6 +66,13 @@ interface SoDetailsResponse {
   customer: Customer;
 }
 
+interface SoSelection {
+  Nomor: string;
+  Customer: string;
+  KdCus: string;
+  Alamat: string;
+}
+
 interface MintaBarangHeader {
   nomor: string;
   tanggal: string;
@@ -124,6 +131,12 @@ const pageTitle = computed(() =>
 const grandTotalQty = computed(() => {
   return items.value.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0);
 });
+const hasItems = computed(() => items.value.some((item) => item.kode));
+const jumlahBaris = computed(() => items.value.filter((item) => item.kode).length);
+
+// KPR (buat baru): "Minta Otomatis" = sisa qty SO. Melebihi ini ditolak server.
+const isQtyMelebihi = (item: Item) =>
+  isKpr.value && !isEditMode.value && (Number(item.jumlah) || 0) > (Number(item.mino) || 0);
 
 const initialHeaderState: FormHeader = {
   nomor: "",
@@ -158,7 +171,7 @@ const tableHeaders = [
   { title: "Minta Otomatis", key: "mino", align: "end", width: "30px" },
   { title: "Jumlah", key: "jumlah", align: "end", width: "40px" },
   { title: "Barcode", key: "barcode", width: "100px" },
-  { title: "Actions", key: "actions", sortable: false, width: "40px" },
+  { title: "Aksi", key: "actions", sortable: false, width: "40px" },
 ] as const;
 
 const addNewRow = () => {
@@ -185,6 +198,7 @@ const resetForm = () => {
 };
 
 const openProductSearch = (index: number) => {
+  if (isKpr.value) return; // KPR: barang hanya dari SO
   activeRowIndex.value = index;
   isProductPanelVisible.value = true;
 };
@@ -228,8 +242,8 @@ const onPanelProductsAdded = (selections: ProductPanelSelection[]) => {
 };
 
 const openCustomerSearch = () => {
-  // Customer hanya bisa dipilih jika belum ada SO yang dipilih
-  if (!formHeader.value.soNomor) {
+  // Customer hanya bisa dipilih jika belum ada SO; KPR: customer ikut SO
+  if (!formHeader.value.soNomor && !isKpr.value) {
     isCustomerSearchVisible.value = true;
   }
 };
@@ -239,12 +253,7 @@ const onCustomerSelected = (customer: Customer) => {
   isCustomerSearchVisible.value = false;
 };
 
-const onSoSelected = async (so: {
-  Nomor: string;
-  Customer: string;
-  KdCus: string;
-  Alamat: string;
-}) => {
+const loadSoDetails = async (so: SoSelection) => {
   isSoSearchVisible.value = false;
   formHeader.value.soNomor = so.Nomor;
   formHeader.value.customer = {
@@ -278,6 +287,10 @@ const onSoSelected = async (so: {
 
     addNewRow();
   } catch (err: unknown) {
+    formHeader.value.soNomor = "";
+    formHeader.value.customer = null;
+    items.value = [];
+    addNewRow();
     if (axios.isAxiosError(err) && err.response) {
       toast.error(err.response.data?.message || "Gagal memuat detail SO.");
     } else {
@@ -286,6 +299,27 @@ const onSoSelected = async (so: {
   } finally {
     isLoading.value = false;
   }
+};
+
+const openSoSearch = () => {
+  if (!isEditMode.value) isSoSearchVisible.value = true;
+};
+
+const onSoSelected = (so: SoSelection) => {
+  isSoSearchVisible.value = false;
+  if (so.Nomor === formHeader.value.soNomor) return;
+  if (hasItems.value) {
+    showConfirmation(
+      () => loadSoDetails(so),
+      "Mengganti SO akan mengosongkan daftar barang yang sudah terisi. Lanjutkan?"
+    );
+    return;
+  }
+  loadSoDetails(so);
+};
+
+const selectOnFocus = (e: FocusEvent) => {
+  (e.target as HTMLInputElement).select();
 };
 
 const showConfirmation = (action: () => void, text: string) => {
@@ -358,10 +392,9 @@ const save = () => {
     }
   }
 
-  // 2. [FIXED] Validasi Wajib Customer khusus KPR
-  // Kita cek formHeader.value.customer?.kode karena variabel Anda bernama formHeader
-  if (isKpr.value && !formHeader.value.customer?.kode) {
-    toast.error("Customer wajib diisi untuk cabang KPR.");
+  // 2. KPR: wajib menunjuk SO (customer ikut dari SO)
+  if (isKpr.value && !formHeader.value.soNomor) {
+    toast.error("Cabang KPR wajib memilih No. Pesanan (SO).");
     return;
   }
 
@@ -420,13 +453,6 @@ const handleBarcodeScan = async () => {
   }
   const barcode = scannedBarcode.value;
   if (!barcode) return;
-
-  // [LOGIKA BARU] Cek apakah menambah 1 pcs akan melebihi batas 120
-  if (grandTotalQty.value >= 120) {
-    toast.error("Batas maksimal 120 pcs per permintaan telah tercapai.");
-    scannedBarcode.value = "";
-    return;
-  }
 
   if (!isKpr.value && grandTotalQty.value >= 120) {
     toast.error("Batas maksimal 120 pcs per permintaan telah tercapai.");
@@ -584,7 +610,9 @@ const loadFromAutomasi = async (ids: string[]) => {
   <PageLayout :title="pageTitle" desktop-mode icon="mdi-playlist-plus">
     <template #header-actions>
       <v-btn
-        color="deep-purple-darken-1"
+        v-if="!isKpr"
+        class="btn-header-action"
+        variant="tonal"
         size="small"
         prepend-icon="mdi-cart-plus"
         @click="isProductPanelVisible = true"
@@ -592,15 +620,18 @@ const loadFromAutomasi = async (ids: string[]) => {
         Cari Produk
       </v-btn>
       <v-btn
+        class="btn-primary-red"
+        variant="flat"
         size="small"
         prepend-icon="mdi-content-save"
-        color="primary"
-        @click="save"
         :loading="isSaving"
+        @click="save"
       >
         Simpan
       </v-btn>
       <v-btn
+        class="btn-header-action"
+        variant="tonal"
         size="small"
         prepend-icon="mdi-refresh"
         @click="showConfirmation(resetForm, 'Batalkan perubahan dan kosongkan form?')"
@@ -608,6 +639,8 @@ const loadFromAutomasi = async (ids: string[]) => {
         Batal
       </v-btn>
       <v-btn
+        class="btn-header-action"
+        variant="tonal"
         size="small"
         prepend-icon="mdi-close"
         @click="
@@ -620,94 +653,88 @@ const loadFromAutomasi = async (ids: string[]) => {
 
     <div class="form-grid-container">
       <div class="left-column">
-        <div class="desktop-form-section">
-          <v-row dense>
-            <v-col cols="12">
-              <v-text-field
-                label="Nomor"
-                v-model="formHeader.nomor"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Tanggal"
-                v-model="formHeader.tanggal"
-                type="date"
-                density="compact"
-                hide-details
-                variant="outlined"
-                :readonly="isEditMode"
-                :min="!isEditMode ? format(new Date(), 'yyyy-MM-dd') : undefined"
-                :max="!isEditMode ? format(new Date(), 'yyyy-MM-dd') : undefined"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="No. Pesanan"
-                v-model="formHeader.soNomor"
-                readonly
-                @click="isSoSearchVisible = true"
-                density="compact"
-                hide-details
-                :class="{ 'field-disabled': isEditMode }"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                :label="isKpr ? 'Customer * (Wajib)' : 'Customer'"
-                :model-value="formHeader.customer?.kode"
-                readonly
-                @click="openCustomerSearch"
-                density="compact"
-                hide-details
-                :placeholder="
-                  isKpr ? 'Klik untuk memilih Customer wajib...' : 'Klik untuk mencari...'
-                "
-                :class="{ 'field-disabled': !!formHeader.soNomor }"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Nama Customer"
-                :model-value="formHeader.customer?.nama"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Alamat"
-                :model-value="formHeader.customer?.alamat"
-                readonly
-                filled
-                density="compact"
-                hide-details
-                rows="2"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-textarea
-                label="Keterangan"
-                v-model="formHeader.keterangan"
-                density="compact"
-                hide-details
-                variant="outlined"
-                rows="3"
-              />
-            </v-col>
-          </v-row>
+        <div class="panel">
+          <div class="panel-title">Dokumen</div>
+          <div class="panel-body">
+            <div class="kv">
+              <span class="kv-label">Nomor</span>
+              <span class="kv-value">{{ formHeader.nomor || "Otomatis saat disimpan" }}</span>
+            </div>
+            <v-text-field
+              class="form-field"
+              :class="{ 'is-locked': isEditMode }"
+              label="Tanggal"
+              v-model="formHeader.tanggal"
+              type="date"
+              variant="outlined"
+              density="compact"
+              hide-details
+              :readonly="isEditMode"
+              :min="!isEditMode ? format(new Date(), 'yyyy-MM-dd') : undefined"
+              :max="!isEditMode ? format(new Date(), 'yyyy-MM-dd') : undefined"
+            />
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Referensi</div>
+          <div class="panel-body">
+            <v-text-field
+              class="form-field is-clickable"
+              :class="{ 'is-locked': isEditMode }"
+              :label="isKpr ? 'No. Pesanan (SO) * (Wajib)' : 'No. Pesanan'"
+              v-model="formHeader.soNomor"
+              readonly
+              variant="outlined"
+              density="compact"
+              hide-details
+              placeholder="Klik atau tekan F1 untuk mencari..."
+              append-inner-icon="mdi-magnify"
+              @click="openSoSearch"
+              @keydown.f1.prevent="openSoSearch"
+            />
+            <v-text-field
+              v-if="!isKpr && !formHeader.soNomor"
+              class="form-field is-clickable"
+              label="Customer"
+              :model-value="formHeader.customer?.kode"
+              readonly
+              variant="outlined"
+              density="compact"
+              hide-details
+              placeholder="Klik untuk mencari..."
+              @click="openCustomerSearch"
+            />
+            <div v-if="formHeader.customer || isKpr" class="customer-card">
+              <template v-if="formHeader.customer">
+                <div class="customer-name">{{ formHeader.customer.nama }}</div>
+                <div class="customer-meta">{{ formHeader.customer.kode }}</div>
+                <div class="customer-meta">{{ formHeader.customer.alamat }}</div>
+              </template>
+              <div v-else class="customer-meta">Terisi otomatis dari SO</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Keterangan</div>
+          <div class="panel-body">
+            <v-textarea
+              class="form-field"
+              v-model="formHeader.keterangan"
+              variant="outlined"
+              density="compact"
+              hide-details
+              rows="3"
+            />
+          </div>
         </div>
       </div>
 
       <div class="right-column">
-        <div class="scanner-wrapper">
+        <div v-if="!isKpr" class="scanner-wrapper">
           <v-text-field
+            class="form-field"
             v-model="scannedBarcode"
             label="Scan Barcode di Sini..."
             placeholder="Input barcode lalu tekan Enter"
@@ -717,11 +744,50 @@ const loadFromAutomasi = async (ids: string[]) => {
             hide-details
             clearable
             @keydown.enter.prevent="handleBarcodeScan"
-          >
-          </v-text-field>
+          />
         </div>
+
         <div class="table-scroll-wrapper">
+          <div v-if="!hasItems && !isLoading" class="empty-state">
+            <v-icon
+              :icon="isKpr ? 'mdi-file-search-outline' : 'mdi-package-variant-closed'"
+              size="40"
+              class="empty-icon"
+            />
+            <div class="empty-title">Belum ada barang yang diminta</div>
+            <div class="empty-text">
+              <template v-if="isKpr">
+                Pilih No. Pesanan (SO). Barang dan sisa qty yang bisa diminta terisi otomatis.
+              </template>
+              <template v-else>
+                Scan barcode, cari produk, atau pilih No. Pesanan untuk memuat barang dari SO.
+              </template>
+            </div>
+            <div class="empty-actions">
+              <v-btn
+                :class="isKpr ? 'btn-primary-red' : 'btn-header-action'"
+                :variant="isKpr ? 'flat' : 'tonal'"
+                size="small"
+                prepend-icon="mdi-magnify"
+                @click="openSoSearch"
+              >
+                Pilih No. Pesanan
+              </v-btn>
+              <v-btn
+                v-if="!isKpr"
+                class="btn-header-action"
+                variant="tonal"
+                size="small"
+                prepend-icon="mdi-cart-plus"
+                @click="isProductPanelVisible = true"
+              >
+                Cari Produk
+              </v-btn>
+            </div>
+          </div>
+
           <v-data-table
+            v-else
             :headers="tableHeaders"
             :items="items"
             :loading="isLoading"
@@ -731,7 +797,9 @@ const loadFromAutomasi = async (ids: string[]) => {
             :items-per-page="-1"
           >
             <template v-slot:[`item.kode`]="{ item, index }">
+              <span v-if="isKpr" class="kode-teks">{{ item.kode }}</span>
               <v-text-field
+                v-else
                 v-model="item.kode"
                 variant="underlined"
                 density="compact"
@@ -756,6 +824,9 @@ const loadFromAutomasi = async (ids: string[]) => {
                 density="compact"
                 hide-details
                 class="text-end"
+                :class="{ 'qty-melebihi': isQtyMelebihi(item) }"
+                :title="isQtyMelebihi(item) ? 'Melebihi sisa qty SO (Minta Otomatis)' : ''"
+                @focus="selectOnFocus"
               />
             </template>
 
@@ -766,25 +837,21 @@ const loadFromAutomasi = async (ids: string[]) => {
                 size="x-small"
                 variant="text"
                 color="error"
-                @click="removeRow(item.id)"
                 title="Hapus baris"
+                @click="removeRow(item.id)"
               />
             </template>
 
             <template #bottom>
-              <div class="d-flex align-center justify-space-between pa-2 border-top">
-                <div class="text-subtitle-2 ml-2">
-                  Total Qty:
-                  <span
-                    :class="
-                      !isKpr && grandTotalQty > 120
-                        ? 'text-error font-weight-bold'
-                        : 'text-primary font-weight-bold'
-                    "
-                  >
-                    {{ grandTotalQty }} / {{ isKpr ? "Unlimited" : "120" }}
-                  </span>
-                </div>
+              <div class="table-footer">
+                <span
+                  >Baris: <span class="qty-total">{{ jumlahBaris }}</span></span
+                >
+                <span class="footer-sep">|</span>
+                <span>Total Qty:</span>
+                <span class="qty-total" :class="{ 'qty-over': !isKpr && grandTotalQty > 120 }">
+                  {{ grandTotalQty }} / {{ isKpr ? "Tanpa batas" : "120" }}
+                </span>
               </div>
             </template>
           </v-data-table>
@@ -806,18 +873,23 @@ const loadFromAutomasi = async (ids: string[]) => {
     />
     <ProductSidePanel
       v-model="isProductPanelVisible"
+      theme="red"
       :gudang="authStore.user?.cabang || ''"
       @products-added="onPanelProductsAdded"
     />
 
     <v-dialog v-model="isConfirmDialogVisible" max-width="400px" persistent>
       <v-card>
-        <v-card-title class="text-h6 font-weight-bold">Konfirmasi</v-card-title>
-        <v-card-text>{{ confirmText }}</v-card-text>
+        <v-card-title class="confirm-title">Konfirmasi</v-card-title>
+        <v-card-text class="confirm-text">{{ confirmText }}</v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
-          <v-btn color="grey-darken-1" variant="text" @click="closeConfirmDialog">Tidak</v-btn>
-          <v-btn color="primary" variant="tonal" @click="executePendingAction">Ya, Lanjutkan</v-btn>
+          <v-btn color="grey-darken-1" variant="text" size="small" @click="closeConfirmDialog">
+            Tidak
+          </v-btn>
+          <v-btn class="btn-primary-red" variant="flat" size="small" @click="executePendingAction">
+            Ya, Lanjutkan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -825,72 +897,227 @@ const loadFromAutomasi = async (ids: string[]) => {
 </template>
 
 <style scoped>
+/* ===== Tema lokal + tata letak (DESIGN.md 10.3, 10.5) ===== */
 .form-grid-container {
-  padding: 12px;
-  height: 100%;
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
   display: grid;
-  grid-template-columns: 400px 1fr;
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: 12px;
+  height: calc(100vh - 64px - 32px);
+  overflow: hidden;
 }
 
 .left-column,
 .right-column {
   display: flex;
   flex-direction: column;
+  gap: 12px;
   min-height: 0;
 }
 
-.right-column .desktop-form-section {
-  flex-grow: 1;
+.left-column {
+  overflow-y: auto;
+}
+
+/* ===== Tombol (DESIGN.md 10.4) ===== */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c, #8e0000) !important;
+  color: #ffffff !important;
+}
+
+.btn-header-action {
+  background: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.25);
+  font-weight: 600;
+}
+
+.btn-header-action:hover {
+  background: rgba(183, 28, 28, 0.14) !important;
+}
+
+.btn-header-action.v-btn--disabled {
+  opacity: 0.4;
+}
+
+.btn-primary-red:focus-visible,
+.btn-header-action:focus-visible {
+  outline: 2px solid #b71c1c;
+  outline-offset: 2px;
+}
+
+/* ===== Panel kiri ===== */
+.panel {
+  flex: none;
+  border: 1px solid rgba(183, 28, 28, 0.15);
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+}
+
+.panel-title {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+}
+
+.panel-body {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
 }
 
-.right-column .v-data-table {
-  flex-grow: 1;
+/* Blok info (data yang hanya ditampilkan) */
+.kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.field-disabled {
-  background-color: #f0f0f0;
+.kv-label {
+  font-size: 10px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+.kv-value {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.customer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-left: 3px solid #b71c1c;
+  border-radius: 0 8px 8px 0;
+  background: rgba(183, 28, 28, 0.03);
+}
+
+.customer-name {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.customer-meta {
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+/* ===== Field outlined bertema merah (DESIGN.md 10.5.2) ===== */
+.form-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+
+.form-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.3;
+}
+
+.form-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.form-field :deep(.v-label) {
+  font-size: 11px;
+}
+
+.form-field.is-clickable :deep(input) {
+  cursor: pointer;
+}
+
+.form-field.is-locked {
   pointer-events: none;
 }
 
-.left-column :deep(.v-label) {
-  font-size: 11px !important;
+.form-field.is-locked :deep(.v-field) {
+  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
 }
 
-.left-column :deep(input),
-.left-column :deep(.v-select__selection-text) {
-  font-size: 12px !important;
+.form-field.is-locked :deep(.v-field__outline) {
+  color: rgb(var(--v-theme-on-surface));
+  --v-field-border-opacity: 0.15;
 }
 
+/* ===== Kolom kanan: scanner + tabel ===== */
 .scanner-wrapper {
   max-width: 400px;
-  /* <-- ATUR LEBAR MAKSIMUM DI SINI */
   flex: none;
-  /* Mencegah flexbox meregangkan wrapper ini */
-  margin-bottom: 16px;
 }
 
 .table-scroll-wrapper {
-  overflow-x: auto;
-  /* ✅ biar bisa scroll horizontal */
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(183, 28, 28, 0.15);
+  border-radius: 10px;
 }
 
-/* Hilangkan wrapping teks */
-.desktop-table .v-data-table__td {
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
+.desktop-table {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
-/* Kolom Nama Barang biar panjang penuh */
-.desktop-table td:nth-child(2) {
-  min-width: 600px;
-  /* sesuaikan dengan kebutuhanmu */
+.desktop-table :deep(.v-table__wrapper) {
+  overflow: auto;
 }
 
-/* Biar teks nama barang tetap rapi */
+.desktop-table :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 36px !important;
+  white-space: nowrap;
+  box-shadow: none !important;
+  border-bottom: 2px solid #8e0000 !important;
+}
+
+.desktop-table :deep(thead th .v-icon) {
+  color: #ffffff !important;
+}
+
+.desktop-table :deep(tbody td) {
+  font-size: 11px !important;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background: rgba(183, 28, 28, 0.025);
+}
+
+.desktop-table :deep(tbody tr:hover) {
+  background: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* Input sel tabel: underlined, 26px */
+.desktop-table :deep(.v-field__input) {
+  min-height: 26px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11px;
+}
+
+.desktop-table :deep(input[type="number"]) {
+  text-align: right;
+}
+
+.kode-teks {
+  font-weight: 600;
+}
+
 .nama-barang {
   display: inline-block;
   max-width: 100%;
@@ -899,17 +1126,77 @@ const loadFromAutomasi = async (ids: string[]) => {
   text-overflow: ellipsis;
 }
 
-.desktop-table :deep(thead tr th) {
-  background-color: #0d47a1 !important;
-  /* Biru Tua */
-  color: #ffffff !important;
-  /* Teks Putih */
-  font-weight: bold !important;
-  text-transform: uppercase;
-  font-size: 11px !important;
-  height: 40px !important;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-bottom: none !important;
-  /* Supaya lebih rapi */
+/* Footer total */
+.table-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 11px;
+  background: rgba(183, 28, 28, 0.03);
+  border-top: 1px solid rgba(183, 28, 28, 0.15);
+}
+
+.qty-total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.qty-over {
+  color: #b26a00;
+}
+
+.footer-sep {
+  color: rgba(183, 28, 28, 0.3);
+}
+
+/* Qty KPR melebihi sisa SO: amber, bukan merah */
+.qty-melebihi :deep(input) {
+  color: #b26a00;
+  font-weight: 700;
+}
+
+/* ===== Empty state tabel ===== */
+.empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+}
+
+.empty-icon {
+  color: rgba(183, 28, 28, 0.35);
+}
+
+.empty-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.empty-text {
+  max-width: 360px;
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+.empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ===== Dialog konfirmasi (di-teleport, jadi warna ditulis eksplisit) ===== */
+.confirm-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.confirm-text {
+  font-size: 12px;
 }
 </style>

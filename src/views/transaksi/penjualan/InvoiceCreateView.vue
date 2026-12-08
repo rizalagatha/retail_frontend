@@ -36,6 +36,7 @@ import MemberForm from "@/components/form/MemberForm.vue";
 import DiskonForm from "@/components/form/DiskonForm.vue";
 import LinkedDpModal from "@/components/modal/LinkedDpModal.vue";
 import AuthorizationModal from "@/components/modal/AuthorizationModal.vue";
+import { useAuthPolling } from "@/composables/useAuthPolling";
 import SoDtfSearchModal from "@/components/lookup/SoDtfSearchModal.vue";
 import PromoBonusModal from "@/components/modal/PromoBonusModal.vue";
 import SjSearchModalForInvoice from "@/components/lookup/SjSearchModalForInvoice.vue";
@@ -355,9 +356,17 @@ const canSearchManual = computed(() => {
   return ["KPR", "K01"].includes(cabang);
 });
 
-const referenceLabel = computed(() => (isKpr.value ? "No. Surat Jalan" : "No. Pesanan (SO)"));
+// KPR: invoice berbasis SO (harga, diskon, qty mengikuti SO). "SJ" hanya untuk invoice lama.
+const refMode = ref<"SO" | "SJ">("SO");
+const isKprDariSj = computed(() => isKpr.value && refMode.value === "SJ");
 
-const referenceDateLabel = computed(() => (isKpr.value ? "Tgl. SJ" : "Tgl. SO"));
+const referenceLabel = computed(() =>
+  isKprDariSj.value && header.nomorSo ? "No. Surat Jalan (lama)" : "No. Pesanan (SO)"
+);
+
+const referenceDateLabel = computed(() =>
+  isKprDariSj.value && header.nomorSo ? "Tgl. SJ" : "Tgl. SO"
+);
 
 const memberLabel = computed(() => {
   return header.customer.kode === "K-00079" ? "Data Karyawan" : "Info Member";
@@ -457,7 +466,7 @@ const totals = reactive({
 });
 
 const isInvoiceParsial = computed(() => {
-  if (!header.nomorSo || isKpr.value || header.brutoNetSo <= 0) return false;
+  if (!header.nomorSo || isKprDariSj.value || header.brutoNetSo <= 0) return false;
   const qtyDiambil = items.value.reduce(
     (sum, item) => (item.sodIdrec ? sum + (Number(item.jumlah) || 0) : sum),
     0
@@ -466,7 +475,8 @@ const isInvoiceParsial = computed(() => {
 });
 
 const isDiskonDariSo = computed(
-  () => !!header.nomorSo && !isKpr.value && header.gudang.kode !== "KDC" && !header.isMarketplace
+  () =>
+    !!header.nomorSo && !isKprDariSj.value && header.gudang.kode !== "KDC" && !header.isMarketplace
 );
 
 const dialogs = reactive({
@@ -510,6 +520,12 @@ const authPins = reactive({
   pinDiskon2: "",
   pinItem: {} as Record<string, string>, // Untuk menyimpan pin per item
   authOverdue: "", // authNomor otorisasi lock piutang > 90 hari
+  // ACC piutang KPR (latar belakang): dibaca PaymentModal, diverifikasi backend
+  authPiutang: "", // authNomor yang sudah disetujui
+  authPiutangKey: "",
+  authPiutangNominal: 0,
+  authPiutangPending: "", // authNomor yang masih menunggu
+  authPiutangPendingKey: "",
 });
 
 const dialogConfirm = reactive({
@@ -992,45 +1008,70 @@ const loadOverdueInvoices = async (customerKode: string) => {
   }
 };
 
-const ensureOverdueAuthorized = (): Promise<boolean> =>
-  new Promise((resolve) => {
-    if (!isOverdueLocked.value || isOverdueAuthorized.value) {
-      resolve(true);
-      return;
-    }
-    const daftar = overdueInvoices.value
-      .slice(0, 5)
-      .map((i) => `${i.nomor} (${i.umur} hari, sisa ${formatRupiah(i.sisa)})`)
-      .join("\n");
-    const lainnya =
-      overdueInvoices.value.length > 5
-        ? `\n... dan ${overdueInvoices.value.length - 5} invoice lain`
-        : "";
+const { startGlobalPolling } = useAuthPolling();
+const isWaitingOverdueAuth = ref(false);
+const overduePendingCustomer = ref(""); // customer yang permintaan ACC-nya masih berjalan
 
-    requestAuthorization(
-      `Otorisasi Invoice - Piutang > ${overdueDays.value} Hari`,
-      "OVERDUE_90",
-      totalOverdueSisa.value,
+const ensureOverdueAuthorized = async (): Promise<boolean> => {
+  if (!isOverdueLocked.value || isOverdueAuthorized.value) return true;
+
+  const customerKode = header.customer.kode;
+
+  // Permintaan sudah berjalan: tampilkan status menunggu, jangan kirim ulang
+  if (overduePendingCustomer.value === customerKode) {
+    isWaitingOverdueAuth.value = true;
+    return false;
+  }
+
+  const daftar = overdueInvoices.value
+    .slice(0, 5)
+    .map((i) => `${i.nomor} (${i.umur} hari, sisa ${formatRupiah(i.sisa)})`)
+    .join("\n");
+  const lainnya =
+    overdueInvoices.value.length > 5
+      ? `\n... dan ${overdueInvoices.value.length - 5} invoice lain`
+      : "";
+
+  try {
+    const res = await api.post<{ authNomor: string }>("/auth-pin/request", {
+      transaksi: `OVERDUE ${customerKode}`,
+      jenis: "OVERDUE_90",
+      keterangan: `Cust: ${header.customer.nama}\n${overdueInvoices.value.length} invoice belum lunas > ${overdueDays.value} hari:\n${daftar}${lainnya}`,
+      nominal: totalOverdueSisa.value,
+      cabang: authStore.user?.cabang,
+      user: authStore.user?.kode,
+      barcode: "",
+      target_cabang: "",
+    });
+    const authNomor = res.data.authNomor;
+    overduePendingCustomer.value = customerKode;
+    isWaitingOverdueAuth.value = true;
+
+    startGlobalPolling(
+      authNomor,
+      (status) => {
+        if (overduePendingCustomer.value === customerKode) overduePendingCustomer.value = "";
+        isWaitingOverdueAuth.value = false;
+        // Customer sudah berganti: hasilnya tidak dipakai
+        if (status === "APPROVED" && header.customer.kode === customerKode) {
+          overdueAuth.value = { authNomor, approver: "", customerKode };
+          authPins.authOverdue = authNomor;
+        }
+      },
       {
-        transaksi: `OVERDUE ${header.customer.kode}`,
-        keteranganLengkap: `Cust: ${header.customer.nama}\n${overdueInvoices.value.length} invoice belum lunas > ${overdueDays.value} hari:\n${daftar}${lainnya}`,
-      },
-      (authResult) => {
-        overdueAuth.value = {
-          authNomor: authResult.authNomor,
-          approver: authResult.approver,
-          customerKode: header.customer.kode,
-        };
-        authPins.authOverdue = authResult.authNomor;
-        toast.success(`Otorisasi disetujui oleh ${authResult.approver}.`);
-        resolve(true);
-      },
-      () => {
-        toast.info("Otorisasi dibatalkan. Invoice belum bisa dilanjutkan.");
-        resolve(false);
+        pesanDisetujui: (approver) =>
+          `Lock piutang > ${overdueDays.value} hari disetujui ${approver}. Invoice bisa disimpan.`,
+        pesanDitolak: "ACC lock piutang ditolak. Invoice tidak bisa dilanjutkan.",
       }
     );
-  });
+  } catch {
+    toast.error("Gagal mengirim permintaan ACC lock piutang.");
+    return false;
+  }
+
+  toast.info("Permintaan ACC dikirim ke Manager. Invoice bisa disimpan setelah disetujui.");
+  return false;
+};
 
 const fetchSalesCounters = async () => {
   try {
@@ -1514,6 +1555,7 @@ const onSoSelected = async (so: { Nomor: string }) => {
 
     // Reset items terlebih dahulu
     items.value = [];
+    refMode.value = "SO";
 
     // --- Assign header dari SO ---
     Object.assign(header, {
@@ -1678,6 +1720,8 @@ const onSjSelected = async (sj: { NoSJ: string }) => {
       isLoading.value = false;
       return;
     }
+
+    refMode.value = "SJ";
 
     // Reset items sebelum mengisi data baru dari SJ
     items.value = [];
@@ -1957,7 +2001,7 @@ const calculateTotals = () => {
     let mapsRpSO = Number(header.diskonMapsRp || 0);
 
     // Invoice SO (bukan KPR): diskon SO dibagi proporsional ke barang yang diambil
-    if (header.brutoNetSo > 0 && !isKpr.value) {
+    if (header.brutoNetSo > 0 && !isKprDariSj.value) {
       const qtyDiambil = items.value.reduce(
         (sum, item) => (item.sodIdrec ? sum + (Number(item.jumlah) || 0) : sum),
         0
@@ -2673,6 +2717,10 @@ const checkStokMinus = (): Promise<boolean> => {
 
     const getRelevantStok = (item: Item) => {
       if (header.nomorSo && !isKpr.value) return item.stokPesanan || 0;
+      // KPR via SO: pesanan dulu, sisanya stok fisik
+      if (header.nomorSo && !isKprDariSj.value) {
+        return (item.stokPesanan || 0) + (item.stok || 0);
+      }
       return item.stok || 0;
     };
 
@@ -2707,7 +2755,11 @@ const checkStokMinus = (): Promise<boolean> => {
     if (itemsMinus.length > 0) {
       const itemNames = itemsMinus.map((i) => `${i.nama} (${i.ukuran})`).join(", ");
       const jenisStok =
-        isKpr.value || header.gudang.kode === "KDC" || !header.nomorSo ? "Fisik" : "Pesanan";
+        isKprDariSj.value || header.gudang.kode === "KDC" || !header.nomorSo
+          ? "Fisik"
+          : isKpr.value
+          ? "Pesanan + Fisik"
+          : "Pesanan";
 
       showConfirmation(
         "Konfirmasi Stok Minus",
@@ -2755,8 +2807,9 @@ const onSaveSuccess = async (invoiceNomor?: string) => {
 
 const applyCustomerPricingRules = async () => {
   if (!isKpr.value) return;
+  // Invoice dari SO: harga & diskon mengikuti SO, jangan dihitung ulang
+  if (header.nomorSo && !isKprDariSj.value) return;
   if (!header.customer.kode) return;
-  if (!items.value.some((i) => i.kode)) return;
 
   // 1. Harga khusus (yang sudah ada)
   try {
@@ -2997,7 +3050,7 @@ const handleBarcodeScan = async () => {
 
 // Batas qty untuk baris yang berasal dari SO (qty siap tagih)
 const getBatasQtySo = (item: Item): number => {
-  if (!header.nomorSo || isKpr.value || !item.sodIdrec) return Number.POSITIVE_INFINITY;
+  if (!header.nomorSo || isKprDariSj.value || !item.sodIdrec) return Number.POSITIVE_INFINITY;
   return Number(item.qtySiap ?? 0);
 };
 
@@ -3122,6 +3175,11 @@ const getQtyClass = (item: Item) => {
   // Jika KPR, atau tidak ada nomorSo, cek stok fisik.
   if (header.nomorSo && !isKpr.value) {
     if ((item.stokPesanan || 0) < (item.jumlah || 0)) return "text-red font-weight-bold";
+  } else if (header.nomorSo && !isKprDariSj.value) {
+    // KPR via SO: pesanan dulu, sisanya stok fisik
+    if ((item.stokPesanan || 0) + (item.stok || 0) < (item.jumlah || 0)) {
+      return "text-red font-weight-bold";
+    }
   } else {
     if ((item.stok || 0) < (item.jumlah || 0)) return "text-red font-weight-bold";
   }
@@ -3185,6 +3243,7 @@ const loadDataForEdit = async (nomor: string) => {
 
     header.nomorSo = h.inv_nomor_so || "";
     header.tanggalSo = h.so_tanggal ? format(parseISO(h.so_tanggal), "yyyy-MM-dd") : "";
+    refMode.value = h.so_tanggal ? "SO" : "SJ";
     header.top = h.inv_top;
     header.salesCounter = h.inv_sc;
     header.keterangan = h.inv_ket;
@@ -3303,6 +3362,7 @@ const handleClearSo = () => {
     async () => {
       // UBAH: Tambahkan async
       // Reset semua data terkait SO
+      refMode.value = "SO";
       header.nomorSo = "";
       header.tanggalSo = "";
       header.diskonPersen1 = 0;
@@ -3630,7 +3690,14 @@ watch(
   () => header.customer.kode,
   (kode) => {
     overdueAuth.value = null;
+    overduePendingCustomer.value = "";
+    isWaitingOverdueAuth.value = false;
     authPins.authOverdue = "";
+    authPins.authPiutang = "";
+    authPins.authPiutangKey = "";
+    authPins.authPiutangNominal = 0;
+    authPins.authPiutangPending = "";
+    authPins.authPiutangPendingKey = "";
     void loadOverdueInvoices(kode);
   }
 );
@@ -3801,11 +3868,19 @@ watch(
                 :clear-icon="isReadonly ? '' : 'mdi-close'"
                 :prepend-inner-icon="isReadonly ? '' : 'mdi-magnify'"
                 class="search-field so-ref-field"
-                @click="
-                  !isReadonly && (isKpr ? (dialogs.sjSearch = true) : (dialogs.soSearch = true))
-                "
+                @click="!isReadonly && (dialogs.soSearch = true)"
                 @click:clear.prevent="!isReadonly && handleClearSo()"
-              />
+              >
+                <template v-if="isKpr && !isReadonly" #append-inner>
+                  <v-btn
+                    icon="mdi-truck-delivery-outline"
+                    size="x-small"
+                    variant="text"
+                    title="Invoice lama: cari lewat SJ (SO sebelum 10 Des 2026)"
+                    @click.stop="dialogs.sjSearch = true"
+                  />
+                </template>
+              </v-text-field>
             </v-col>
             <v-col cols="5">
               <v-text-field
@@ -4022,7 +4097,7 @@ watch(
         >
           <div v-if="isOverdueAuthorized">
             Lock piutang > {{ overdueDays }} hari <strong>sudah diotorisasi</strong> oleh
-            {{ overdueAuth?.approver }}. Invoice boleh dilanjutkan.
+            {{ overdueAuth?.approver || "Manager" }}. Invoice boleh dilanjutkan.
           </div>
           <template v-else>
             <div>
@@ -4043,9 +4118,10 @@ watch(
               variant="flat"
               class="btn-primary-red mt-1"
               prepend-icon="mdi-shield-key-outline"
+              :disabled="!!overduePendingCustomer"
               @click="ensureOverdueAuthorized()"
             >
-              Minta Otorisasi
+              {{ overduePendingCustomer ? "Menunggu ACC Manager..." : "Minta Otorisasi" }}
             </v-btn>
           </template>
         </v-alert>
@@ -4467,6 +4543,7 @@ watch(
     />
     <ProductSidePanel
       v-model="isProductPanelVisible"
+      theme="red"
       :gudang="header.gudang.kode"
       lookup-only
       @products-added="onPanelProductsAdded"
@@ -4532,6 +4609,19 @@ watch(
       @save="onDiskonSaved"
     />
     <LinkedDpModal v-if="dialogs.linkedDp" :dps="linkedDps" @close="dialogs.linkedDp = false" />
+    <v-dialog v-model="isWaitingOverdueAuth" max-width="380" persistent>
+      <v-card class="pa-4 text-center">
+        <v-progress-circular indeterminate color="red-darken-4" class="mb-3" />
+        <div class="text-subtitle-2 font-weight-bold">Menunggu ACC Manager</div>
+        <div class="text-caption mt-2">
+          Lock piutang &gt; {{ overdueDays }} hari. Anda boleh menutup jendela ini, ACC tetap
+          diproses. Setelah disetujui, tekan Simpan lagi.
+        </div>
+        <v-card-actions class="justify-center mt-2">
+          <v-btn variant="text" @click="isWaitingOverdueAuth = false">Tutup</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <AuthorizationModal
       v-if="authDialog.show"
       :title="authDialog.title"

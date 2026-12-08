@@ -579,6 +579,7 @@ onMounted(async () => {
     />
     <ProductSidePanel
       v-model="isProductPanelVisible"
+      theme="red"
       :gudang="authStore.user?.cabang || ''"
       @products-added="onPanelProductsAdded"
     />

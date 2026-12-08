@@ -518,6 +518,10 @@ const menuItems: NavItem[] = [
         title: "Penjualan",
         items: [
           { title: "Laporan Invoice", to: "/laporan/penjualan/invoice" },
+          {
+            title: "Penjualan Jasa & Secondary",
+            to: "/laporan/penjualan/laporan-penjualan-jasa",
+          },
           { title: "Pareto Barang", to: "/laporan/penjualan/pareto" },
           {
             title: "Laporan Lost Order",

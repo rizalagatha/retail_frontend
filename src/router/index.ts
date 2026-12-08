@@ -137,6 +137,8 @@ const LaporanStokView = () => import("@/views/laporan/stok/LaporanStokView.vue")
 const LaporanMutasiStokView = () => import("@/views/laporan/stok/LaporanMutasiStokView.vue");
 const LaporanKartuStokView = () => import("@/views/laporan/stok/LaporanKartuStokView.vue");
 const LaporanInvoiceView = () => import("@/views/laporan/penjualan/LaporanInvoiceView.vue");
+const LaporanPenjualanJasaView = () =>
+  import("@/views/laporan/penjualan/LaporanPenjualanJasaView.vue");
 const LaporanSalesVsTargetView = () =>
   import("@/views/laporan/penjualan/LaporanSalesVsTargetView.vue");
 const LaporanLostOrderView = () => import("@/views/laporan/penjualan/LaporanLostOrderView.vue");
@@ -2306,6 +2308,16 @@ const routes = [
       title: "Laporan Invoice",
       requiresAuth: true,
       menuId: "502",
+    },
+  },
+  {
+    path: "/laporan/penjualan/laporan-penjualan-jasa",
+    name: "LaporanPenjualanJasa",
+    component: LaporanPenjualanJasaView,
+    meta: {
+      title: "Laporan Penjualan Jasa & Secondary Product",
+      requiresAuth: true,
+      menuId: "708",
     },
   },
   {

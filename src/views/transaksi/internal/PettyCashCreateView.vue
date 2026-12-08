@@ -42,6 +42,7 @@ interface PettyCashItem {
 
 interface RowErrors {
   keterangan?: string;
+  kategori?: string;
   resi?: string;
   ref?: string;
   nominal?: string;
@@ -425,6 +426,7 @@ const onMutasiSelected = (mutasi: { nomor: string }) => {
 const getRowErrors = (item: PettyCashItem): RowErrors => {
   const errors: RowErrors = {};
   if (!(item.keterangan || "").trim()) errors.keterangan = "Keterangan wajib diisi";
+  if (!item.kategori) errors.kategori = "Kategori wajib dipilih";
   if (!(Number(item.nominal) > 0)) errors.nominal = "Nominal harus lebih dari 0";
   if (isPengiriman(item)) {
     if (!(item.no_transaksi || "").trim()) errors.resi = "No Transaksi / Resi wajib diisi";
@@ -849,13 +851,18 @@ onBeforeUnmount(() => {
                       <select
                         v-model="item.kategori"
                         class="compact-input w-100 select-style"
+                        :class="{ 'cell-error': !!rowErrs[index].kategori }"
                         title="Pilih Kategori"
                         aria-label="Kategori biaya"
                       >
+                        <option value="" disabled>Pilih kategori...</option>
                         <option v-for="kat in kategoriOptions" :key="kat" :value="kat">
                           {{ kat }}
                         </option>
                       </select>
+                      <div v-if="rowErrs[index].kategori" class="cell-msg">
+                        {{ rowErrs[index].kategori }}
+                      </div>
                     </td>
                     <td>
                       <input

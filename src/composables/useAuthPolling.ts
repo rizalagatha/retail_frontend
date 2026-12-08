@@ -1,5 +1,6 @@
 import api from "@/services/api";
 import { useToast } from "vue-toastification";
+import { useAuthStore } from "@/stores/authStore";
 
 type StatusOtorisasi = "APPROVED" | "REJECTED";
 
@@ -22,6 +23,7 @@ let globalInterval: ReturnType<typeof setInterval> | null = null;
 
 export const useAuthPolling = () => {
   const toast = useToast();
+  const authStore = useAuthStore();
 
   const startGlobalPolling = (
     authNomor: string,
@@ -33,6 +35,8 @@ export const useAuthPolling = () => {
     if (globalInterval) return;
 
     globalInterval = setInterval(async () => {
+      // Tidak ada sesi (logout atau sesi habis): jeda, jangan polling tanpa token
+      if (!authStore.token) return;
       if (activePolls.size === 0) {
         if (globalInterval) clearInterval(globalInterval);
         globalInterval = null;

@@ -1,5 +1,5 @@
-import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
-import { useAuthStore } from '@/stores/authStore';
+import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from "axios";
+import { useAuthStore } from "@/stores/authStore";
 
 // --- AWAL PERUBAHAN ---
 
@@ -7,14 +7,12 @@ import { useAuthStore } from '@/stores/authStore';
 const customApiBase = import.meta.env.VITE_API_BASE_URL;
 const APP_BASE_PATH = import.meta.env.BASE_URL;
 
-const cleanBase = APP_BASE_PATH.endsWith('/')
-  ? APP_BASE_PATH.slice(0, -1)
-  : APP_BASE_PATH;
+const cleanBase = APP_BASE_PATH.endsWith("/") ? APP_BASE_PATH.slice(0, -1) : APP_BASE_PATH;
 
 let API_BASE_URL = `${cleanBase}/api`;
 if (customApiBase) {
-  const cleanCustom = customApiBase.endsWith('/') ? customApiBase.slice(0, -1) : customApiBase;
-  API_BASE_URL = cleanCustom.endsWith('/api') ? cleanCustom : `${cleanCustom}/api`;
+  const cleanCustom = customApiBase.endsWith("/") ? customApiBase.slice(0, -1) : customApiBase;
+  API_BASE_URL = cleanCustom.endsWith("/api") ? cleanCustom : `${cleanCustom}/api`;
 }
 
 // --- AKHIR PERUBAHAN ---
@@ -22,7 +20,7 @@ if (customApiBase) {
 // Buat instance Axios dengan tipe yang jelas
 const api: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
-  withCredentials: true
+  withCredentials: true,
 });
 
 // Buat Interceptor dengan parameter yang sudah diberi tipe
@@ -48,22 +46,26 @@ api.interceptors.request.use(
   }
 );
 
-// Versi baru yang lebih "pintar"
+// Endpoint login: 401 di sini artinya kredensial salah, bukan sesi habis
+const AUTH_ENDPOINTS: readonly string[] = [
+  "/auth/login",
+  "/auth/select-branch",
+  "/auth/change-expired-password",
+  "/auth-pin/validate",
+];
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const authStore = useAuthStore();
-    if (error.response && error.response.status === 401) {
+    const url: string = error.config?.url ?? "";
+    const isAuthCall = AUTH_ENDPOINTS.some((endpoint) => url.includes(endpoint));
 
-      // --- PERBAIKAN DI SINI ---
-      // Cek apakah URL yang error BUKAN URL validasi PIN
-      if (!error.config.url.includes('/auth-pin/validate')) {
-        // Jika BUKAN dari validasi PIN, baru anggap sesi habis
-        authStore.isSessionExpired = true;
-      }
-      // Jika INI ADALAH URL validasi PIN, kita tidak melakukan apa-apa di sini,
-      // kita biarkan komponen (SoCreateView) yang menanganinya di blok `catch`.
+    // Sesi baru dianggap habis bila memang ada token yang ditolak server
+    if (error.response?.status === 401 && authStore.token && !isAuthCall) {
+      authStore.isSessionExpired = true;
     }
+    // Untuk endpoint auth, komponen yang menangani error-nya di blok catch
     return Promise.reject(error);
   }
 );

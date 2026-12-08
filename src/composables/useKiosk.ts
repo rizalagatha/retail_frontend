@@ -6,7 +6,7 @@ export const PAMERAN_KODE = "B02"; // kode cabang pameran, satu sumber untuk sel
 // Kaos Studio (situs terpisah), dibuka di dalam iframe agar tombol Beranda dan timer diam tetap berlaku
 export const STUDIO_URL =
   (import.meta.env.VITE_STUDIO_URL as string | undefined) ||
-  "https://kaostudio.kaosanofficial.com/";
+  "https://kaosanstudio.kaosanofficial.com/";
 const STUDIO_ORIGIN = new URL(STUDIO_URL).origin;
 const STUDIO_PATH = "/kiosk/studio";
 const IDLE_STUDIO_MS = 180_000; // di studio, pelanggan boleh diam lebih lama

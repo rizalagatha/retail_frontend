@@ -19,6 +19,7 @@ import { hitungBagianDiskonInvoice } from "@/utils/diskonParsial";
 import { useFreeGift } from "@/composables/useFreeGift";
 import {
   PROMO_KF1_STICKER,
+  PROMO_KF1_SHORTPANT,
   calcKiddifyStickerQty,
   isKiddifyStickerLine,
   PROMO_ANNIVERSARY_B3G1,
@@ -199,6 +200,8 @@ interface SoItem {
   sodIdrec?: string;
   qtySiap?: number;
   alasanTidakSiap?: string;
+  isFreeGift?: boolean;
+  isFreeGiftRaw?: string;
 }
 
 interface SjApiItem {
@@ -1681,6 +1684,7 @@ const onSoSelected = async (so: { Nomor: string }) => {
         subtotal: qtyDefault * (item.harga ?? 0),
         lastPin: item.lastPin ?? "",
         fromBackend: true,
+        isFreeGift: item.isFreeGift === true || item.isFreeGiftRaw === "Y",
       };
     });
 

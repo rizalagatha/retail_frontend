@@ -644,8 +644,14 @@ const {
   getActivePromoNomors: () =>
     autoPromo.activePromos.value
       .map((p) => p.pro_nomor)
-      // B3G1 hanya untuk invoice langsung, bukan invoice yang dibuat dari SO
-      .filter((nomor) => !(header.nomorSo && nomor === PROMO_ANNIVERSARY_B3G1.proNomor)),
+      // B3G1 dan KF1 hanya untuk invoice langsung; hadiah invoice dari SO sudah diambil di SO
+      .filter(
+        (nomor) =>
+          !(
+            header.nomorSo &&
+            (nomor === PROMO_ANNIVERSARY_B3G1.proNomor || nomor === PROMO_KF1_SHORTPANT.proNomor)
+          )
+      ),
   setProNomorFreeItem: (nomor) => {
     header.proNomorFreeItem = nomor;
   },

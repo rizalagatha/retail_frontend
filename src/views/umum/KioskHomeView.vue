@@ -264,10 +264,12 @@ onUnmounted(() => {
             />
           </Transition>
           <span class="kh-tile-text">
-            <span class="kh-tile-title">Stok Toko</span>
+            <span class="kh-tile-title">Katalog</span>
             <span class="kh-tile-desc">
               {{
-                stokModels ? `pcs siap di ${stokModels} model` : "Ketersediaan barang di toko ini"
+                produkCount
+                  ? `${produkCount} produk, dikelompokkan per jenis kain`
+                  : "Lihat koleksi berdasarkan jenis kain"
               }}
             </span>
           </span>
@@ -330,12 +332,10 @@ onUnmounted(() => {
           <span class="kh-live"><i class="kh-live-dot"></i>Stok langsung</span>
           <span class="kh-stok-num">{{ stokTotal === null ? "-" : rupiah(stokShown) }}</span>
           <span class="kh-tile-text">
-            <span class="kh-tile-title">Stok Pameran</span>
+            <span class="kh-tile-title">Stok Toko</span>
             <span class="kh-tile-desc">
               {{
-                stokModels
-                  ? `pcs siap di ${stokModels} model`
-                  : "Ketersediaan barang di pameran ini"
+                stokModels ? `pcs siap di ${stokModels} model` : "Ketersediaan barang di toko ini"
               }}
             </span>
           </span>

@@ -2,7 +2,7 @@ import { ref } from "vue";
 import type { Router } from "vue-router";
 
 const STORAGE_KEY = "kaosan_kiosk";
-export const PAMERAN_KODE = "B02"; // kode cabang pameran, satu sumber untuk seluruh kiosk
+export const PAMERAN_KODE = "K06";
 // Kaos Studio (situs terpisah), dibuka di dalam iframe agar tombol Beranda dan timer diam tetap berlaku
 export const STUDIO_URL =
   (import.meta.env.VITE_STUDIO_URL as string | undefined) ||

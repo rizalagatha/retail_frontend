@@ -264,12 +264,10 @@ onUnmounted(() => {
             />
           </Transition>
           <span class="kh-tile-text">
-            <span class="kh-tile-title">Katalog</span>
+            <span class="kh-tile-title">Stok Toko</span>
             <span class="kh-tile-desc">
               {{
-                produkCount
-                  ? `${produkCount} produk, dikelompokkan per jenis kain`
-                  : "Lihat koleksi berdasarkan jenis kain"
+                stokModels ? `pcs siap di ${stokModels} model` : "Ketersediaan barang di toko ini"
               }}
             </span>
           </span>

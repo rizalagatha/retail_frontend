@@ -551,7 +551,7 @@ const onDrawerKey = (e: KeyboardEvent) => {
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 onMounted(() => {
-  document.title = "Stok Pameran - Kaosan";
+  document.title = "Stok Toko - Kaosan";
   loadStok();
   pollTimer = setInterval(() => {
     if (!document.hidden) loadStok(true);
@@ -578,7 +578,7 @@ onUnmounted(() => {
         <v-icon>mdi-arrow-left</v-icon>
       </v-btn>
       <div class="k-header-title">
-        <div class="k-title">Stok Pameran</div>
+        <div class="k-title">Stok Toko</div>
         <div class="k-sub">{{ headerSub }}</div>
       </div>
       <v-spacer />
@@ -615,7 +615,7 @@ onUnmounted(() => {
             <div class="sp-num">{{ isLoading ? "-" : totalPcs.toLocaleString("id-ID") }}</div>
             <div class="sp-num-label">pcs siap di {{ stocked.length }} model</div>
 
-            <h1 class="sp-title">Stok <em>Pameran</em></h1>
+            <h1 class="sp-title">Stok <em>Toko</em></h1>
             <p class="sp-sub">Jumlah tiap ukuran berkurang otomatis saat terjual.</p>
             <div class="k-hero-actions">
               <button class="k-hero-btn k-hero-btn--solid" @click="pilihKategori('ALL')">
@@ -649,8 +649,8 @@ onUnmounted(() => {
               v-else-if="!products.length"
               key="empty"
               eyebrow="Belum ada barang"
-              title="Rak pameran masih kosong"
-              text="Barang akan tampil di sini begitu masuk ke stok pameran. Halaman ini memperbarui diri otomatis."
+              title="Rak toko masih kosong"
+              text="Barang akan tampil di sini begitu masuk ke stok toko. Halaman ini memperbarui diri otomatis."
               :live="`Memeriksa stok setiap ${POLL_MS / 1000} detik`"
             />
 
@@ -921,7 +921,7 @@ onUnmounted(() => {
               class="k-detail-bar"
               style="background: linear-gradient(135deg, #d32f2f 0%, #b71c1c 100%)"
             >
-              <span class="k-detail-bar-title">Stok Pameran</span>
+              <span class="k-detail-bar-title">Stok Toko</span>
               <v-spacer />
               <v-btn
                 icon="mdi-close"

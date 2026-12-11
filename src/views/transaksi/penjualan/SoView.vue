@@ -228,16 +228,16 @@ const headers = computed<DataTableHeader[]>(() => {
 });
 
 const detailHeaders = [
-  { title: "Nomor", key: "Nomor", width: "120px" },
-  { title: "Kode", key: "Kode", width: "100px" },
-  { title: "Barcode", key: "Barcode", width: "120px" },
-  { title: "Nama Barang", key: "Nama", width: "200px" },
-  { title: "Ukuran", key: "Ukuran", width: "70px" },
+  { title: "Nomor", key: "Nomor", width: "145px" },
+  { title: "Kode", key: "Kode", width: "155px" },
+  { title: "Barcode", key: "Barcode", width: "110px" },
+  { title: "Nama Barang", key: "Nama", width: "340px" },
+  { title: "Ukuran", key: "Ukuran", width: "75px", align: "center" },
   { title: "Qty SO", key: "QtySO", align: "end", width: "80px" },
-  { title: "Harga", key: "Harga", align: "end", width: "100px" },
+  { title: "Harga", key: "Harga", align: "end", width: "105px" },
   { title: "Total SO", key: "TotalSO", align: "end", width: "120px" },
-  { title: "Qty Invoice", key: "QtyInvoice", align: "end", width: "100px" },
-  { title: "Belum Jadi Inv", key: "BlmJadiInvoice", align: "end", width: "120px" },
+  { title: "Qty Invoice", key: "QtyInvoice", align: "end", width: "95px" },
+  { title: "Belum Jadi Inv", key: "BlmJadiInvoice", align: "end", width: "115px" },
 ] as const;
 
 // --- Logic Filtering ---
@@ -1842,7 +1842,7 @@ onBeforeRouteLeave((to, from, next) => {
   background-color: rgb(var(--v-theme-surface));
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 
-  padding: 16px 16px 16px 64px;
+  padding: 12px 16px 12px 48px; /* Perkecil dari 64px ke 48px */
   width: fit-content;
   min-width: 100%;
   box-sizing: border-box;
@@ -1850,7 +1850,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 800px;
+  max-width: 1350px; /* Ubah dari 800px */
 
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);

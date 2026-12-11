@@ -1074,6 +1074,25 @@ onBeforeRouteLeave((to, from, next) => {
   height: 32px !important;
 }
 
+/* Detail (expanded row) — paksa teks header putih menimpa .header-browse-blue */
+.detail-table :deep(thead th),
+.detail-table :deep(thead th .v-data-table-header__content),
+.detail-table :deep(thead th span),
+.detail-table :deep(thead th .v-icon) {
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+.detail-table :deep(thead th .v-data-table-header__content),
+.detail-table :deep(thead th span) {
+  background: transparent !important;
+}
+
 .text-error {
   color: #d32f2f !important;
 }

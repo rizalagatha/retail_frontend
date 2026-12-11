@@ -243,12 +243,12 @@ const tableHeaders = ref<DataTableHeader[]>([
 const detailHeaders = [
   { title: "KODE", key: "kode", width: "150px" },
   { title: "BARCODE", key: "barcode", width: "120px" },
-  { title: "NAMA BARANG", key: "Nama", width: "400px" }, // Header Nama diperlebar
-  { title: "UKURAN", key: "ukuran", width: "100px", align: "center" },
-  { title: "QTY", key: "qty", align: "center", width: "80px" },
+  { title: "NAMA BARANG", key: "Nama", width: "350px" }, // Bisa disesuaikan antara 350px - 450px
+  { title: "UKURAN", key: "ukuran", width: "90px", align: "center" },
+  { title: "QTY", key: "qty", align: "center", width: "70px" },
   { title: "HARGA", key: "harga", align: "end", width: "120px" },
-  { title: "DISKON", key: "diskon", align: "end", width: "100px" },
-  { title: "TOTAL", key: "total", align: "end", width: "130px" },
+  { title: "DISKON", key: "diskon", align: "end", width: "110px" },
+  { title: "TOTAL", key: "total", align: "end", width: "140px" },
 ] as const;
 
 // --- Filter ----
@@ -1892,10 +1892,8 @@ onBeforeRouteLeave((to, from, next) => {
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
-  /* Mengikuti warna background tema */
   background-color: rgb(var(--v-theme-background));
-  padding: 16px 16px 16px 64px;
-  /* Gunakan border berbasis tema agar tidak terlalu kontras di dark mode */
+  padding: 12px 16px 12px 48px; /* Perkecil padding kiri dari 64px ke 48px agar lebih lega */
   border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   width: fit-content;
   min-width: 100%;
@@ -1904,8 +1902,7 @@ onBeforeRouteLeave((to, from, next) => {
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 900px;
-  /* Gunakan border berbasis tema */
+  max-width: 1280px;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 4px;
   overflow: hidden;

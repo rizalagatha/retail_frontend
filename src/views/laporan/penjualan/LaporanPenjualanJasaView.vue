@@ -27,7 +27,7 @@ interface RekapRow {
 
 interface KelompokRekap {
   rows: RekapRow[];
-  total: { jmlInvoice: number; nilai: number };
+  total: { jmlInvoice: number; nilai: number; persenOmset?: number };
 }
 
 interface RekapResponse {
@@ -37,6 +37,9 @@ interface RekapResponse {
   jasaDesign: KelompokRekap;
   secondary: KelompokRekap;
   totalNilaiJasa: number;
+  totalOmset?: number;
+  persenJasaDariOmset?: number;
+  persenSecondaryDariOmset?: number;
 }
 
 interface DetailRow {
@@ -303,13 +306,28 @@ const exportRekap = async () => {
       s.data.rows.forEach((r) =>
         rows.push([s.title, r.label, r.jmlInvoice, r.qty, r.nilai, `${r.persen}%`])
       );
-      rows.push([`Subtotal ${s.title}`, "", s.data.total.jmlInvoice, "", s.data.total.nilai, ""]);
+      rows.push([
+        `Subtotal ${s.title}`,
+        "",
+        s.data.total.jmlInvoice,
+        "",
+        s.data.total.nilai,
+        `${s.data.total.persenOmset}% (dari omset)`,
+      ]);
     });
+    rows.push([
+      "TOTAL JASA (SO + Design)",
+      "",
+      "",
+      "",
+      rekap.value.totalNilaiJasa,
+      `${rekap.value.persenJasaDariOmset ?? 0}% (dari omset)`,
+    ]);
     await downloadWorkbook(
       "Rekap",
       cols,
       rows,
-      ["TOTAL JASA (SO + Design)", "", "", "", rekap.value.totalNilaiJasa, ""],
+      ["TOTAL PENJUALAN (OMSET)", "", "", "", rekap.value.totalOmset ?? 0, "100%"],
       `PenjualanJasa_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`
     );
     toast.success("Data berhasil diekspor.");
@@ -442,23 +460,42 @@ watch(() => [filters.startDate, filters.endDate, filters.cabang], fetchRekap);
 
         <div v-if="rekap" class="summary-strip">
           <div class="summary-item">
+            <span class="summary-label">Total penjualan (omset)</span>
+            <span class="summary-value">{{ formatRupiah(rekap.totalOmset ?? 0) }}</span>
+          </div>
+          <div class="summary-item">
             <span class="summary-label">Value jasa (SO + design)</span>
-            <span class="summary-value">{{ formatRupiah(rekap.totalNilaiJasa) }}</span>
+            <div class="d-flex align-baseline ga-2">
+              <span class="summary-value">{{ formatRupiah(rekap.totalNilaiJasa) }}</span>
+              <span class="summary-pct">
+                {{ (rekap.persenJasaDariOmset ?? 0).toLocaleString("id-ID") }}% dari omset
+              </span>
+            </div>
           </div>
           <div class="summary-item">
             <span class="summary-label">Value secondary product</span>
-            <span class="summary-value">{{ formatRupiah(rekap.secondary.total.nilai) }}</span>
+            <div class="d-flex align-baseline ga-2">
+              <span class="summary-value">{{ formatRupiah(rekap.secondary.total.nilai) }}</span>
+              <span class="summary-pct">
+                {{ (rekap.persenSecondaryDariOmset ?? 0).toLocaleString("id-ID") }}% dari omset
+              </span>
+            </div>
           </div>
           <div class="summary-note">
-            Value = Qty x (Harga - Diskon baris), belum termasuk diskon header dan PPN. Qty tidak
-            dijumlahkan antar jenis karena satuannya berbeda. Klik baris untuk melihat detail.
+            Value = Qty x (Harga - Diskon baris), belum termasuk diskon header dan PPN. % baris
+            dihitung terhadap subtotal kelompok; % total dihitung terhadap total omset.
           </div>
         </div>
 
         <div class="section-grid">
           <div v-for="section in sections" :key="section.key" class="section-panel">
             <div class="panel-head">
-              <span class="panel-title">{{ section.title }}</span>
+              <div class="d-flex align-center ga-2">
+                <span class="panel-title">{{ section.title }}</span>
+                <span class="panel-omset-badge">
+                  {{ (section.data.total.persenOmset ?? 0).toLocaleString("id-ID") }}% dari omset
+                </span>
+              </div>
               <v-btn
                 size="x-small"
                 class="btn-header-action"
@@ -502,7 +539,9 @@ watch(() => [filters.startDate, filters.endDate, filters.cabang], fetchRekap);
                   <td class="text-end">{{ formatQty(section.data.total.jmlInvoice) }}</td>
                   <td>&nbsp;</td>
                   <td class="text-end">{{ formatRupiah(section.data.total.nilai) }}</td>
-                  <td>&nbsp;</td>
+                  <td class="text-end" title="Kontribusi terhadap total omset">
+                    {{ (section.data.total.persenOmset ?? 0).toLocaleString("id-ID") }}%
+                  </td>
                 </tr>
               </tfoot>
             </v-table>
@@ -846,5 +885,25 @@ watch(() => [filters.startDate, filters.endDate, filters.cabang], fetchRekap);
   justify-content: center;
   align-items: center;
   flex-direction: column;
+}
+
+.summary-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b71c1c;
+  background-color: rgba(183, 28, 28, 0.08);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-omset-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b71c1c;
+  background-color: rgba(183, 28, 28, 0.08);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -25,7 +25,6 @@ const HistoryUpdateView = () => import("../views/user/HistoryUpdateView.vue");
 const VersionCheckView = () => import("../views/user/VersionCheckView.vue");
 const UpdateBufferStockView = () => import("../views/file/UpdateBufferStockView.vue");
 const SettingsProcessView = () => import("../views/file/SettingsProcessView.vue");
-const UserManagementView = () => import("../views/file/UserManagementView.vue");
 const ChangePasswordView = () => import("../views/user/ChangePasswordView.vue");
 const WhatsappLinkView = () => import("@/views/user/WhatsappLinkView.vue");
 const ApprovalMobileView = () => import("@/views/tools/ApprovalMobileView.vue");
@@ -499,9 +498,29 @@ const routes = [
   {
     path: "/file/users",
     name: "frmUser",
-    component: UserManagementView,
+    component: () => import("../views/file/UserBrowseView.vue"),
     meta: {
       title: "Master User",
+      requiresAuth: true,
+      menuId: "1",
+    },
+  },
+  {
+    path: "/file/users/create",
+    name: "UserCreate",
+    component: () => import("../views/file/UserCreateView.vue"),
+    meta: {
+      title: "Tambah User",
+      requiresAuth: true,
+      menuId: "1",
+    },
+  },
+  {
+    path: "/file/users/edit/:cabang/:kode",
+    name: "UserEdit",
+    component: () => import("../views/file/UserCreateView.vue"),
+    meta: {
+      title: "Ubah User",
       requiresAuth: true,
       menuId: "1",
     },

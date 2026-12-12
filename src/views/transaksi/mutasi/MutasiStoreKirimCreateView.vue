@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch } from "vue";
+import { ref, reactive, onMounted, computed, watch, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
 import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
+import { useAuthPolling } from "@/composables/useAuthPolling";
 import api from "@/services/api";
 import { format, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import StoreSearchModal from "@/components/lookup/StoreSearchModal.vue";
 import ProductSidePanel from "@/components/panel/ProductSidePanel.vue";
 import type { ProductPanelSelection } from "@/components/panel/ProductSidePanel.vue";
+import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
 import type { AxiosError } from "axios";
-import { useAuthPolling } from "@/composables/useAuthPolling";
+import type { DataTableHeader } from "vuetify";
 
 // --- Tipe Data ---
 interface Header {
@@ -22,6 +24,7 @@ interface Header {
   storeTujuanNama: string;
   keterangan: string;
 }
+
 interface Item {
   id: number;
   kode: string;
@@ -37,9 +40,9 @@ interface ProductDetail {
   kode: string;
   nama: string;
   ukuran: string;
-  harga?: number; // sesuaikan dengan data backend
+  barcode?: string;
+  harga?: number;
   stok?: number;
-  // tambahkan properti lain sesuai response
 }
 
 // --- Inisialisasi & State ---
@@ -50,12 +53,13 @@ const authStore = useAuthStore();
 const uiStore = useUiStore();
 const { markAsSaved } = useUnsavedChanges();
 const { startGlobalPolling } = useAuthPolling();
-const MENU_ID = "46"; // Sesuaikan
+const MENU_ID = "46";
 
 const isEditMode = computed(() => !!route.params.nomor);
 const pageTitle = computed(() =>
   isEditMode.value ? "Ubah Mutasi Antar Store" : "Buat Mutasi Antar Store"
 );
+const canSave = computed(() => authStore.can(MENU_ID, isEditMode.value ? "edit" : "insert"));
 
 const header = reactive<Header>({
   nomor: "",
@@ -64,21 +68,19 @@ const header = reactive<Header>({
   storeTujuanNama: "",
   keterangan: "",
 });
+
 const items = ref<Item[]>([]);
 const isLoading = ref(true);
 const isSaving = ref(false);
-import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
-
 const isWaitingAuth = ref(false);
+const isScanning = ref(false);
 
-const keBrowse = () => {
-  isWaitingAuth.value = false;
-  router.push({ name: "MutasiKirim" });
-};
 const dialog = reactive({ storeSearch: false });
 const isProductPanelVisible = ref(false);
 const activeRowIndex = ref(0);
 const scannedBarcode = ref("");
+const barcodeInputRef = ref<{ focus: () => void } | null>(null);
+
 const dialogConfirm = reactive({
   show: false,
   title: "",
@@ -86,22 +88,66 @@ const dialogConfirm = reactive({
   onConfirm: () => {},
 });
 
-const tableHeaders = [
-  { title: "Kode Barang", key: "kode", width: "200px" },
-  { title: "Nama Barang", key: "nama" },
-  { title: "Ukuran", key: "ukuran", width: "80px" },
-  { title: "Stok", key: "stok", width: "80px" },
-  { title: "Jumlah", key: "jumlah", width: "80px" },
-  { title: "Barcode", key: "barcode", width: "150px" },
-  { title: "Actions", key: "actions", sortable: false, width: "50px" },
+const tableHeaders: DataTableHeader[] = [
+  { title: "NO.", key: "no", sortable: false, align: "center", width: "48px" },
+  { title: "KODE BARANG", key: "kode", sortable: false, width: "175px" },
+  { title: "NAMA BARANG", key: "nama", sortable: false, width: "260px" },
+  { title: "SIZE", key: "ukuran", sortable: false, align: "center", width: "68px" },
+  { title: "STOK", key: "stok", sortable: false, align: "end", width: "80px" },
+  { title: "JUMLAH KIRIM", key: "jumlah", sortable: false, align: "end", width: "105px" },
+  { title: "BARCODE", key: "barcode", sortable: false, width: "135px" },
+  { title: "AKSI", key: "actions", sortable: false, align: "center", width: "52px" },
 ];
+
+// --- Computed ---
+const validItems = computed(() => items.value.filter((i) => i.kode && i.kode.trim() !== ""));
+
+const totalJumlah = computed(() =>
+  validItems.value.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0)
+);
+
+const overStockCount = computed(
+  () => validItems.value.filter((item) => Number(item.jumlah || 0) > Number(item.stok || 0)).length
+);
+
+// --- Helpers ---
+const moveCursorToEnd = (event: Event) => {
+  const target = event.target as HTMLInputElement | null;
+  if (!target) return;
+  requestAnimationFrame(() => {
+    const len = target.value.length;
+    if (target.type === "number") {
+      target.type = "text";
+      target.setSelectionRange(len, len);
+      target.type = "number";
+    } else {
+      target.setSelectionRange(len, len);
+    }
+  });
+};
+
+const isOverStock = (item: Item): boolean => {
+  if (!item.kode) return false;
+  return Number(item.jumlah || 0) > Number(item.stok || 0);
+};
+
+const getRowTextColor = (item: Item): string => {
+  if (!item.kode) return "";
+  if (isOverStock(item)) return "row-warning-amber";
+  return "";
+};
+
+const keBrowse = () => {
+  isWaitingAuth.value = false;
+  router.push({ name: "MutasiKirim" });
+};
 
 // --- Methods ---
 const addNewRow = () => {
   const lastItem = items.value[items.value.length - 1];
   if (!lastItem || lastItem.kode) {
     items.value.push({
-      id: Date.now(),
+      id: Date.now() + Math.random(),
       kode: "",
       nama: "",
       ukuran: "",
@@ -123,8 +169,18 @@ const onStoreSelected = (store: { kode: string; nama: string }) => {
   dialog.storeSearch = false;
 };
 
-const openProductSearch = (index: number) => {
-  activeRowIndex.value = index;
+const clearStoreTujuan = () => {
+  header.storeTujuanKode = "";
+  header.storeTujuanNama = "";
+};
+
+const openProductSearch = (index?: number) => {
+  if (typeof index === "number") {
+    activeRowIndex.value = index;
+  } else {
+    const emptyIdx = items.value.findIndex((i) => !i.kode);
+    activeRowIndex.value = emptyIdx !== -1 ? emptyIdx : items.value.length;
+  }
   isProductPanelVisible.value = true;
 };
 
@@ -145,11 +201,16 @@ const onPanelProductsAdded = async (selections: ProductPanelSelection[]) => {
     );
 
     const responses = await Promise.all(detailPromises);
-    const newItems = responses.map((res) => ({
-      ...res.data,
-      id: Date.now() + Math.random(),
+    const newItems: Item[] = responses.map((res, idx) => ({
+      id: Date.now() + idx + Math.random(),
+      kode: res.data.kode,
+      nama: res.data.nama,
+      ukuran: res.data.ukuran,
+      stok: Number(res.data.stok || 0),
+      barcode: res.data.barcode || "",
+      harga: res.data.harga,
       jumlah: 1,
-    })) as Item[];
+    }));
 
     const emptyIdx = items.value.findIndex((item) => !item.kode);
     if (emptyIdx !== -1) {
@@ -165,6 +226,7 @@ const onPanelProductsAdded = async (selections: ProductPanelSelection[]) => {
 };
 
 const validateJumlah = (item: Item) => {
+  if (!item.kode) return;
   if ((item.jumlah || 0) > item.stok) {
     toast.error(`Jumlah untuk ${item.nama} (${item.ukuran}) melebihi stok.`);
     item.jumlah = item.stok;
@@ -178,16 +240,20 @@ const save = () => {
     toast.error("Tanggal tidak boleh mundur dari hari ini.");
     return;
   }
-  // Validasi dari Delphi
   if (!header.storeTujuanKode) return toast.error("Store Tujuan harus diisi.");
-  const validItems = items.value.filter((i) => i.kode);
-  if (validItems.length === 0) return toast.error("Detail barang harus diisi.");
-  if (validItems.some((i) => (i.jumlah || 0) <= 0))
+
+  const currentValidItems = items.value.filter((i) => i.kode);
+  if (currentValidItems.length === 0) return toast.error("Detail barang harus diisi.");
+  if (currentValidItems.some((i) => (i.jumlah || 0) <= 0))
     return toast.error("Jumlah harus diisi lebih dari 0.");
-  if (validItems.some((i) => (i.jumlah || 0) > i.stok))
+  if (currentValidItems.some((i) => (i.jumlah || 0) > i.stok))
     return toast.error("Ada jumlah yang melebihi stok.");
 
-  showConfirmation("Konfirmasi Simpan", "Anda yakin ingin menyimpan data ini?", executeSave);
+  showConfirmation(
+    "Konfirmasi Simpan Mutasi",
+    `Kirim mutasi ke ${header.storeTujuanKode} - ${header.storeTujuanNama} sebanyak ${totalJumlah.value} pcs (${currentValidItems.length} SKU)?`,
+    executeSave
+  );
 };
 
 const requestSpvAuth = async (nomor: string, detail: Item[]) => {
@@ -209,7 +275,6 @@ const requestSpvAuth = async (nomor: string, detail: Item[]) => {
   startGlobalPolling(
     authResponse.data.authNomor,
     () => {
-      // Hanya pindah kalau kasir masih melihat dialog
       if (isWaitingAuth.value) keBrowse();
     },
     {
@@ -221,7 +286,7 @@ const requestSpvAuth = async (nomor: string, detail: Item[]) => {
 };
 
 const executeSave = async () => {
-  if (isSaving.value) return; // cegah klik ganda di dialog konfirmasi
+  if (isSaving.value) return;
   isSaving.value = true;
 
   const isNew = !isEditMode.value;
@@ -240,7 +305,7 @@ const executeSave = async () => {
     if (isNew && nomorDokumen) {
       try {
         await requestSpvAuth(nomorDokumen, payloadItems);
-        return; // dialog menunggu tampil; pindah ke browse diurus dialog
+        return;
       } catch (authErr: unknown) {
         const e = authErr as AxiosError<{ message: string }>;
         toast.warning(
@@ -270,7 +335,6 @@ const showConfirmation = (title: string, text: string, onConfirm: () => void) =>
 };
 
 const resetForm = () => {
-  // Ganti dengan logika reset form Anda, contoh:
   Object.assign(header, {
     nomor: "",
     tanggal: format(new Date(), "yyyy-MM-dd"),
@@ -285,7 +349,7 @@ const resetForm = () => {
 };
 
 const closeForm = () => {
-  markAsSaved(); // konfirmasi lokal sudah didapat, cegah guard global protes lagi
+  markAsSaved();
   router.push({ name: "MutasiKirim" });
 };
 
@@ -303,12 +367,11 @@ const handleClose = () => {
 
 const handleBarcodeScan = async () => {
   const gudang = authStore.user?.cabang;
-  const barcode = scannedBarcode.value;
+  const barcode = scannedBarcode.value.trim();
 
   if (!gudang) return toast.error("Gudang tidak terdefinisi!");
   if (!barcode) return;
 
-  // Cek jika item sudah ada, tambahkan jumlah
   const existingItem = items.value.find((item) => item.barcode === barcode && item.kode);
   if (existingItem) {
     if (existingItem.jumlah + 1 > existingItem.stok) {
@@ -318,42 +381,47 @@ const handleBarcodeScan = async () => {
       toast.info(`Jumlah untuk ${existingItem.nama} ditambah.`);
     }
     scannedBarcode.value = "";
+    nextTick(() => barcodeInputRef.value?.focus());
     return;
   }
 
+  isScanning.value = true;
   try {
-    // Panggil endpoint barcode yang baru
     const response = await api.get(`/mutasi-kirim-form/lookup/by-barcode/${barcode}`, {
       params: { gudang },
     });
     const product = response.data;
 
-    // Cari baris kosong untuk diisi
-    const emptyRowIndex = items.value.findIndex((item) => !item.kode);
-    if (emptyRowIndex !== -1) {
-      if (1 > product.stok) {
-        toast.error("Jumlah melebihi stok yang tersedia.");
-        scannedBarcode.value = "";
-        return;
-      }
-      items.value.splice(emptyRowIndex, 1, {
-        id: Date.now(),
-        kode: product.kode,
-        nama: product.nama,
-        ukuran: product.ukuran,
-        stok: product.stok,
-        barcode: product.barcode,
-        jumlah: 1, // Jumlah awal
-      });
-      addNewRow(); // Tambah baris kosong baru di akhir
-    } else {
-      toast.error("Tidak ada baris kosong untuk menambahkan item baru.");
+    if (1 > Number(product.stok || 0)) {
+      toast.error("Jumlah melebihi stok yang tersedia.");
+      return;
     }
+
+    const emptyRowIndex = items.value.findIndex((item) => !item.kode);
+    const newItem: Item = {
+      id: Date.now() + Math.random(),
+      kode: product.kode,
+      nama: product.nama,
+      ukuran: product.ukuran,
+      stok: Number(product.stok || 0),
+      barcode: product.barcode,
+      jumlah: 1,
+    };
+
+    if (emptyRowIndex !== -1) {
+      items.value.splice(emptyRowIndex, 1, newItem);
+    } else {
+      items.value.push(newItem);
+    }
+    addNewRow();
+    toast.success(`Ditambah: ${product.nama} (${product.ukuran})`, { timeout: 1500 });
   } catch (err: unknown) {
     const error = err as AxiosError<{ message: string }>;
     toast.error(error.response?.data?.message || `Barcode ${barcode} tidak valid.`);
   } finally {
-    scannedBarcode.value = ""; // Selalu kosongkan input scanner
+    isScanning.value = false;
+    scannedBarcode.value = "";
+    nextTick(() => barcodeInputRef.value?.focus());
   }
 };
 
@@ -368,22 +436,12 @@ const handleProductKeydown = (e: KeyboardEvent, index: number) => {
 watch(
   [header, items],
   () => {
-    // Abaikan jika sedang loading awal atau saving
     if (isLoading.value || isSaving.value) return;
 
-    // Cek apakah form "kotor"
-    // 1. Header: Store tujuan dipilih atau Keterangan diisi
     const hasHeader = header.storeTujuanKode !== "" || header.keterangan.trim() !== "";
-
-    // 2. Items: Ada minimal 1 baris yang valid (kode terisi)
     const hasItems = items.value.some((i) => i.kode !== "");
 
-    if (hasHeader || hasItems) {
-      uiStore.setUnsavedChanges(true);
-    } else {
-      // Jika kembali kosong bersih
-      uiStore.setUnsavedChanges(false);
-    }
+    uiStore.setUnsavedChanges(hasHeader || hasItems);
   },
   { deep: true }
 );
@@ -391,11 +449,11 @@ watch(
 onMounted(async () => {
   markAsSaved();
 
-  if (!authStore.can(MENU_ID, isEditMode.value ? "edit" : "insert")) {
+  if (!canSave.value) {
     toast.error(
       `Anda tidak memiliki izin untuk ${isEditMode.value ? "mengubah" : "membuat"} data ini.`
     );
-    router.back(); // Lempar user kembali
+    router.back();
     return;
   }
 
@@ -405,9 +463,11 @@ onMounted(async () => {
       const response = await api.get(`/mutasi-kirim-form/${nomor}`);
       Object.assign(header, response.data.header);
       header.tanggal = format(parseISO(header.tanggal), "yyyy-MM-dd");
-      items.value = response.data.items.map((item: Item) => ({
+      items.value = response.data.items.map((item: Item, idx: number) => ({
         ...item,
-        id: Date.now() + Math.random(),
+        id: idx + 1,
+        stok: Number(item.stok || 0),
+        jumlah: Number(item.jumlah || 0),
       }));
     } catch (err: unknown) {
       const error = err as AxiosError<{ message: string }>;
@@ -425,149 +485,280 @@ onMounted(async () => {
   <PageLayout :title="pageTitle" desktop-mode icon="mdi-package-variant-closed">
     <template #header-actions>
       <v-btn
-        color="deep-purple-darken-1"
+        v-if="canSave"
         size="small"
-        prepend-icon="mdi-cart-plus"
-        @click="isProductPanelVisible = true"
+        prepend-icon="mdi-magnify"
+        class="btn-header-action"
+        @click="openProductSearch()"
       >
         Cari Produk
       </v-btn>
       <v-btn
+        v-if="canSave"
         size="small"
         prepend-icon="mdi-content-save"
-        color="primary"
-        @click="save"
+        class="btn-primary-red"
         :loading="isSaving"
-        :disabled="!authStore.can(MENU_ID, isEditMode ? 'edit' : 'insert')"
+        @click="save"
       >
         Simpan
       </v-btn>
-      <v-btn size="small" prepend-icon="mdi-refresh" @click="handleCancel">Batal</v-btn>
-      <v-btn size="small" prepend-icon="mdi-close" @click="handleClose">Tutup</v-btn>
+      <v-btn
+        size="small"
+        prepend-icon="mdi-refresh"
+        class="btn-header-action"
+        @click="handleCancel"
+      >
+        Batal
+      </v-btn>
+      <v-btn size="small" prepend-icon="mdi-close" class="btn-header-action" @click="handleClose">
+        Tutup
+      </v-btn>
     </template>
 
     <div class="form-grid-container">
+      <!-- Kolom Kiri: Header Mutasi -->
       <div class="left-column">
-        <div class="desktop-form-section header-section">
-          <v-row dense>
-            <v-col cols="12">
-              <v-text-field
-                label="Nomor"
-                v-model="header.nomor"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Tanggal"
-                v-model="header.tanggal"
-                type="date"
-                variant="outlined"
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Ke Store"
-                v-model="header.storeTujuanKode"
-                readonly
-                @click="dialog.storeSearch = true"
-                prepend-inner-icon="mdi-magnify"
-                density="compact"
-                hide-details
-                variant="outlined"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Nama Store"
-                v-model="header.storeTujuanNama"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-textarea
-                label="Keterangan"
-                v-model="header.keterangan"
-                variant="outlined"
-                rows="3"
-                density="compact"
-                hide-details
-              />
-            </v-col>
-          </v-row>
+        <div class="desktop-form-section header-section panel-card">
+          <div class="panel-heading">
+            <span>Informasi Mutasi Kirim</span>
+            <v-chip size="x-small" color="red-darken-4" variant="tonal" class="font-weight-bold">
+              {{ authStore.user?.cabang || "-" }}
+            </v-chip>
+          </div>
+
+          <!-- Blok Info Baca-Saja -->
+          <div class="kv-grid">
+            <div class="kv-box">
+              <span class="kv-label">Nomor Mutasi</span>
+              <span class="kv-value doc-number">
+                {{ header.nomor || "Otomatis saat simpan" }}
+              </span>
+            </div>
+            <div class="kv-box">
+              <span class="kv-label">Store Pengirim</span>
+              <span class="kv-value">
+                {{ authStore.user?.cabang }} — {{ authStore.user?.cabangNama }}
+              </span>
+            </div>
+          </div>
+
+          <v-text-field
+            v-model="header.tanggal"
+            label="Tanggal Mutasi"
+            type="date"
+            variant="outlined"
+            density="compact"
+            hide-details
+            class="form-field"
+          />
+
+          <v-text-field
+            v-model="header.storeTujuanKode"
+            label="Store Tujuan *"
+            readonly
+            prepend-inner-icon="mdi-store-search-outline"
+            append-inner-icon="mdi-magnify"
+            clearable
+            placeholder="Klik untuk pilih store tujuan..."
+            density="compact"
+            hide-details
+            variant="outlined"
+            class="form-field"
+            @click="dialog.storeSearch = true"
+            @click:append-inner="dialog.storeSearch = true"
+            @click:clear="clearStoreTujuan"
+          />
+
+          <!-- Kartu Pratinjau Store Tujuan -->
+          <div class="target-store-card">
+            <div class="target-card-title">Store Tujuan Pengiriman</div>
+            <template v-if="header.storeTujuanKode">
+              <div class="target-store-code">{{ header.storeTujuanKode }}</div>
+              <div class="target-store-name">{{ header.storeTujuanNama }}</div>
+            </template>
+            <div v-else class="target-store-empty">
+              Pilih store tujuan melalui kolom di atas sebelum menyimpan mutasi.
+            </div>
+          </div>
+
+          <v-textarea
+            v-model="header.keterangan"
+            label="Keterangan"
+            variant="outlined"
+            rows="3"
+            density="compact"
+            hide-details
+            placeholder="Catatan pengiriman barang antar store..."
+            class="form-field"
+          />
         </div>
       </div>
 
+      <!-- Kolom Kanan: Scanner, Tabel Barang & Bar Total -->
       <div class="right-column">
-        <div class="scanner-wrapper mb-4">
+        <!-- Bar Scan Barcode -->
+        <div class="scanner-wrapper">
           <v-text-field
+            ref="barcodeInputRef"
             v-model="scannedBarcode"
             label="Scan Barcode di Sini..."
-            placeholder="Input barcode lalu tekan Enter"
+            placeholder="Arahkan scanner barcode lalu tekan Enter..."
             variant="outlined"
             density="compact"
             prepend-inner-icon="mdi-barcode-scan"
             hide-details
             clearable
+            autofocus
+            class="form-field"
+            :loading="isScanning"
+            :disabled="isScanning"
             @keydown.enter.prevent="handleBarcodeScan"
           />
         </div>
-        <v-data-table
-          :headers="tableHeaders"
-          :items="items"
-          :loading="isLoading"
-          density="compact"
-          class="desktop-table fill-height-table"
-          fixed-header
-        >
-          <template v-slot:[`item.kode`]="{ item, index }">
-            <v-text-field
-              v-model="item.kode"
-              variant="underlined"
-              density="compact"
-              hide-details
-              placeholder="Cari produk..."
-              append-inner-icon="mdi-magnify"
-              @click:append-inner="openProductSearch(index)"
-              @keydown="handleProductKeydown($event, index)"
-            />
-          </template>
-          <template v-slot:[`item.jumlah`]="{ item }">
-            <v-text-field
-              v-model.number="item.jumlah"
-              type="number"
-              min="0"
-              variant="underlined"
-              density="compact"
-              hide-details
-              class="text-end"
-              @blur="validateJumlah(item)"
-            />
-          </template>
-          <template v-slot:[`item.actions`]="{ item }">
-            <v-btn
-              v-if="item.kode"
-              icon="mdi-delete"
-              size="x-small"
-              variant="text"
-              color="error"
-              @click="removeRow(item.id)"
-            />
-          </template>
-          <template #bottom>
-            <div class="pa-2 text-right">
-              <v-btn size="small" @click="addNewRow" prepend-icon="mdi-plus">Tambah Baris</v-btn>
+
+        <!-- Panel Tabel Barang -->
+        <div class="table-panel">
+          <div class="table-panel-header">
+            <div class="d-flex align-center ga-3">
+              <span class="table-panel-title">Detail Barang Mutasi</span>
+              <span v-if="overStockCount > 0" class="legend-amber">
+                <span class="legend-dot-amber" />
+                {{ overStockCount }} item melebihi stok
+              </span>
             </div>
-          </template>
-        </v-data-table>
+
+            <div class="d-flex align-center ga-2">
+              <v-btn
+                size="x-small"
+                prepend-icon="mdi-magnify"
+                class="btn-header-action"
+                @click="openProductSearch()"
+              >
+                Cari Produk
+              </v-btn>
+              <v-btn
+                size="x-small"
+                prepend-icon="mdi-plus"
+                class="btn-header-action"
+                @click="addNewRow"
+              >
+                Tambah Baris
+              </v-btn>
+            </div>
+          </div>
+
+          <div class="table-wrapper-scroll">
+            <v-data-table
+              :headers="tableHeaders"
+              :items="items"
+              :loading="isLoading"
+              density="compact"
+              class="desktop-table detail-table-grid"
+              fixed-header
+              :items-per-page="-1"
+              hide-default-footer
+            >
+              <template #item="{ item, index }">
+                <tr :class="getRowTextColor(item)">
+                  <td class="text-center tabular-num">{{ index + 1 }}</td>
+
+                  <td>
+                    <v-text-field
+                      v-model="item.kode"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="F1 / Cari..."
+                      class="cell-input"
+                      append-inner-icon="mdi-magnify"
+                      @click:append-inner="openProductSearch(index)"
+                      @keydown="handleProductKeydown($event, index)"
+                    />
+                  </td>
+
+                  <td>{{ item.nama }}</td>
+
+                  <td class="text-center">
+                    <span v-if="item.ukuran" class="size-tag">{{ item.ukuran }}</span>
+                  </td>
+
+                  <td class="text-end tabular-num">
+                    {{ item.kode ? Number(item.stok || 0).toLocaleString("id-ID") : "" }}
+                  </td>
+
+                  <td class="text-end">
+                    <v-text-field
+                      v-if="item.kode"
+                      v-model.number="item.jumlah"
+                      type="number"
+                      min="0"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      class="cell-input cell-input-num"
+                      @focus="moveCursorToEnd"
+                      @click="moveCursorToEnd"
+                      @blur="validateJumlah(item)"
+                    />
+                  </td>
+
+                  <td class="tabular-num">{{ item.barcode }}</td>
+
+                  <td class="text-center">
+                    <v-btn
+                      v-if="item.kode"
+                      icon="mdi-delete-outline"
+                      size="x-small"
+                      variant="text"
+                      color="red-darken-4"
+                      title="Hapus baris"
+                      @click="removeRow(item.id)"
+                    />
+                  </td>
+                </tr>
+              </template>
+            </v-data-table>
+          </div>
+        </div>
+
+        <!-- Ringkasan & Bar Total Quantity -->
+        <div class="summary-footer-bar">
+          <div class="summary-metrics">
+            <div class="sum-cell">
+              <span class="sum-label">Total SKU</span>
+              <span class="sum-val tabular-num">{{ validItems.length }} item</span>
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Tujuan Mutasi</span>
+              <span class="sum-val text-truncate" style="max-width: 200px">
+                {{
+                  header.storeTujuanKode
+                    ? `${header.storeTujuanKode} - ${header.storeTujuanNama}`
+                    : "Belum dipilih"
+                }}
+              </span>
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Status Stok</span>
+              <span
+                class="sum-val"
+                :class="overStockCount > 0 ? 'text-warning-amber' : 'text-success-green'"
+              >
+                {{
+                  overStockCount > 0 ? `${overStockCount} item melebihi stok` : "Stok siap kirim"
+                }}
+              </span>
+            </div>
+          </div>
+
+          <div class="grand-total-box">
+            <span class="gt-label">Total Quantity</span>
+            <span class="gt-amount tabular-num">
+              {{ totalJumlah.toLocaleString("id-ID") }} <small class="gt-unit">Pcs</small>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -577,6 +768,7 @@ onMounted(async () => {
       @close="dialog.storeSearch = false"
       @store-selected="onStoreSelected"
     />
+
     <ProductSidePanel
       v-model="isProductPanelVisible"
       theme="red"
@@ -584,16 +776,31 @@ onMounted(async () => {
       @products-added="onPanelProductsAdded"
     />
 
-    <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
-        <v-card-text>{{ dialogConfirm.text }}</v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn text @click="dialogConfirm.show = false">Tidak</v-btn>
+    <!-- Dialog Konfirmasi -->
+    <v-dialog v-model="dialogConfirm.show" max-width="420px" persistent>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="white">mdi-help-circle-outline</v-icon>
+            <span>{{ dialogConfirm.title }}</span>
+          </div>
           <v-btn
-            color="primary"
-            variant="tonal"
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="dialogConfirm.show = false"
+          />
+        </div>
+        <v-card-text class="pa-4 confirm-body">{{ dialogConfirm.text }}</v-card-text>
+        <v-card-actions class="pa-3 confirm-actions">
+          <v-spacer />
+          <v-btn class="btn-header-action" size="small" @click="dialogConfirm.show = false">
+            Tidak
+          </v-btn>
+          <v-btn
+            class="btn-primary-red"
+            size="small"
             @click="
               dialogConfirm.onConfirm();
               dialogConfirm.show = false;
@@ -610,17 +817,421 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.desktop-table :deep(thead tr th) {
-  background-color: #0d47a1 !important;
-  /* Biru Tua */
+/* ==========================================================================
+   APLIKASI RETAIL KAOSAN — TEMA MERAH (#B71C1C)
+   ========================================================================== */
+
+.form-grid-container,
+.dialog-card {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+
+/* Tombol Header */
+.btn-primary-red {
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
   color: #ffffff !important;
-  /* Teks Putih */
-  font-weight: bold !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.22) !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action:hover {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+.btn-primary-red:focus-visible,
+.btn-header-action:focus-visible {
+  outline: 2px solid #b71c1c;
+  outline-offset: 2px;
+}
+
+/* Tata Letak Form Terkunci Satu Layar */
+.form-grid-container {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  height: calc(100vh - 64px - 32px);
+  padding: 12px;
+  overflow: hidden;
+}
+
+.left-column,
+.right-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Panel Kolom Kiri */
+.left-column .panel-card {
+  background-color: rgb(var(--v-theme-surface)) !important;
+  border: 1px solid rgba(183, 28, 28, 0.18) !important;
+  border-radius: 10px !important;
+  padding: 12px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.18);
+}
+
+/* Blok Info Baca-Saja */
+.kv-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kv-box {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
+  border-left: 3px solid #b71c1c;
+}
+
+.kv-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.kv-value {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.kv-value.doc-number {
+  font-size: 13px;
+}
+
+/* Field Outlined Bertint Merah */
+.form-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+
+.form-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.3;
+}
+
+.form-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.form-field :deep(.v-label),
+.form-field :deep(input),
+.form-field :deep(textarea) {
+  font-size: 11px !important;
+}
+
+/* Kartu Pratinjau Store Tujuan */
+.target-store-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border: 1px dashed rgba(183, 28, 28, 0.28);
+}
+
+.target-card-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b71c1c;
+  margin-bottom: 3px;
+}
+
+.target-store-code {
+  font-size: 12px;
+  font-weight: 800;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.target-store-name {
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+}
+
+.target-store-empty {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+/* Bar Scan Barcode */
+.scanner-wrapper {
+  flex-shrink: 0;
+  background-color: rgba(183, 28, 28, 0.04);
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+
+/* Panel Tabel Kolom Kanan */
+.table-panel {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid rgba(183, 28, 28, 0.18);
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: rgb(var(--v-theme-surface));
+}
+
+.table-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+  flex-shrink: 0;
+}
+
+.table-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.legend-amber {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: rgba(178, 106, 0, 0.1);
+  color: #b26a00;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.legend-dot-amber {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background-color: #b26a00;
+}
+
+.table-wrapper-scroll {
+  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Header Tabel Merah Datar */
+.desktop-table.detail-table-grid :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
-  height: 40px !important;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-bottom: none !important;
-  /* Supaya lebih rapi */
+  height: 36px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody td) {
+  font-size: 11px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:nth-child(even) td) {
+  background-color: rgba(183, 28, 28, 0.025);
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* Peringatan Stok Memakai Amber */
+:deep(tr.row-warning-amber td) {
+  background-color: rgba(178, 106, 0, 0.08) !important;
+  color: #b26a00 !important;
+  font-weight: 600;
+}
+
+.text-warning-amber {
+  color: #b26a00 !important;
+}
+
+.text-success-green {
+  color: #2e7d32 !important;
+}
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.size-tag {
+  display: inline-block;
+  min-width: 26px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: rgba(var(--v-theme-on-surface), 0.06);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+/* Input dalam sel tabel */
+.cell-input :deep(.v-field) {
+  min-height: 26px !important;
+  height: 26px !important;
+  align-items: center !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+}
+
+.cell-input :deep(.v-field__append-inner) {
+  padding-top: 0 !important;
+  align-items: center !important;
+  height: 26px !important;
+}
+
+.cell-input :deep(.v-field__append-inner .v-icon) {
+  font-size: 15px !important;
+  color: #b71c1c;
+}
+
+.cell-input :deep(input) {
+  font-size: 11px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 4px !important;
+}
+
+.cell-input-num :deep(input) {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ringkasan & Bar Total Merah Datar */
+.summary-footer-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+  border-radius: 10px;
+  background-color: rgba(183, 28, 28, 0.03);
+  overflow: hidden;
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(115px, 1fr));
+  gap: 8px;
+  padding: 8px 12px;
+  align-items: center;
+}
+
+.sum-cell {
+  display: flex;
+  flex-direction: column;
+}
+
+.sum-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.sum-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.grand-total-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px 18px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  min-width: 280px;
+}
+
+.gt-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gt-amount {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.gt-unit {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* Dialog Konfirmasi */
+.confirm-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.confirm-body {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.03);
 }
 </style>

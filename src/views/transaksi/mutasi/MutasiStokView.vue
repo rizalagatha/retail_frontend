@@ -10,6 +10,7 @@ import { buildStyledWorkbook } from "@/utils/excelExport";
 import type { ExportColumn } from "@/utils/excelExport";
 import AppDataTable from "@/components/AppDataTable.vue";
 import type { AxiosError } from "axios";
+import type { DataTableHeader as VuetifyDataTableHeader } from "vuetify";
 
 // Interface Header (Wajib untuk Resize)
 interface DataTableHeader {
@@ -49,7 +50,6 @@ interface MasterItem {
   [key: string]: unknown;
 }
 
-// Baris export detail = kolom header + satu baris barang
 interface MutasiStokExportLine extends MutasiStokHeader {
   Kode: string;
   Nama: string;
@@ -74,9 +74,8 @@ const loading = ref(true);
 const loadingDetails = ref(new Set<string>());
 const selected = ref<MutasiStokHeader[]>([]);
 const expanded = ref<string[]>([]);
+const tableKey = ref(0);
 const cabangList = ref<Cabang[]>([]);
-// const dialogDelete = ref(false);
-// const isDeleting = ref(false);
 
 const filters = reactive({
   startDate: format(subDays(new Date(), 7), "yyyy-MM-dd"),
@@ -84,28 +83,29 @@ const filters = reactive({
   cabang: authStore.user?.cabang || "",
 });
 
-// --- Header Definisi (Ref & Width Angka) ---
+// --- Header Definisi ---
 const headers = ref<DataTableHeader[]>([
-  { title: "", key: "data-table-expand", width: 50, fixed: true },
-  { title: "Nomor", key: "Nomor", width: 180, fixed: true },
-  { title: "Tanggal", key: "Tanggal", width: 120 },
+  { title: "", key: "data-table-expand", width: 46, fixed: true, sortable: false },
+  { title: "Nomor", key: "Nomor", width: 175, fixed: true },
+  { title: "Tanggal", key: "Tanggal", width: 115 },
   { title: "Jenis Mutasi", key: "Jenis", width: 200 },
-  { title: "No. SO", key: "NoSO", width: 180 },
-  { title: "Invoice", key: "Invoice", width: 180 },
-  { title: "Kd Cus", key: "KdCus", width: 120 },
-  { title: "Customer", key: "Customer", width: 250 },
-  { title: "Alamat", key: "Alamat", width: 350 },
-  { title: "Kota", key: "Kota", width: 150 },
-  { title: "Keterangan", key: "Keterangan", width: 250 },
-  { title: "User", key: "Usr", width: 120 },
+  { title: "No. SO", key: "NoSO", width: 170 },
+  { title: "Invoice", key: "Invoice", width: 170 },
+  { title: "Kd Cus", key: "KdCus", width: 110 },
+  { title: "Customer", key: "Customer", width: 240 },
+  { title: "Alamat", key: "Alamat", width: 320 },
+  { title: "Kota", key: "Kota", width: 140 },
+  { title: "Keterangan", key: "Keterangan", width: 240 },
+  { title: "User", key: "Usr", width: 110 },
 ]);
 
-const detailHeaders = [
-  { title: "Kode Barang", key: "Kode", width: "150px" },
-  { title: "Nama Barang", key: "Nama", width: "300px" },
-  { title: "Ukuran", key: "Ukuran", width: "100px" },
-  { title: "Qty", key: "Qty", align: "end", width: "100px" },
-] as const;
+const detailHeaders: VuetifyDataTableHeader[] = [
+  { title: "NO.", key: "no", align: "center", width: "48px", sortable: false },
+  { title: "KODE BARANG", key: "Kode", width: "160px" },
+  { title: "NAMA BARANG", key: "Nama", width: "330px" },
+  { title: "SIZE", key: "Ukuran", align: "center", width: "75px" },
+  { title: "QTY", key: "Qty", align: "end", width: "95px" },
+];
 
 // --- Logic Resize Column ---
 const resizingColumn = ref<DataTableHeader | null>(null);
@@ -137,13 +137,26 @@ const onResizeEnd = () => {
 };
 
 // --- Logic Selected Row ---
-const handleRowClick = (_event: Event, { item }: { item: MutasiStokHeader }) => {
-  selected.value = [item];
+const handleRowClick = (event: MouseEvent, { item }: { item: MutasiStokHeader }) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".v-selection-control, .v-btn")) return;
+
+  if (selected.value.length === 1 && selected.value[0].Nomor === item.Nomor) {
+    selected.value = [];
+  } else {
+    selected.value = [item];
+  }
 };
 
-// --- Computed ---
+// --- Computed & Detail Helpers ---
 const isSingleSelected = computed(() => selected.value.length === 1);
 const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] : null));
+
+const getDetailTotalQty = (nomor: string): number => {
+  const list = details.value[nomor];
+  if (!Array.isArray(list)) return 0;
+  return list.reduce((sum, row) => sum + (Number(row.Qty) || 0), 0);
+};
 
 // --- Methods ---
 const fetchCabangList = async () => {
@@ -166,8 +179,9 @@ const fetchMasterData = async () => {
   details.value = {};
   try {
     const response = await api.get<MutasiStokHeader[]>("/mutasi-stok", { params: filters });
-    if (seq !== fetchSeq) return; // response lama, abaikan
+    if (seq !== fetchSeq) return;
     masterData.value = response.data;
+    tableKey.value += 1;
   } catch (error: unknown) {
     if (seq !== fetchSeq) return;
     const msg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -179,7 +193,7 @@ const fetchMasterData = async () => {
 
 const loadDetails = async (newlyExpandedItems: MasterItem[]) => {
   const itemToLoad = newlyExpandedItems.find(
-    (item) => !details.value[item.Nomor] && !loadingDetails.value.has(item.Nomor)
+    (item) => item?.Nomor && !details.value[item.Nomor] && !loadingDetails.value.has(item.Nomor)
   );
   if (!itemToLoad) return;
 
@@ -195,31 +209,6 @@ const loadDetails = async (newlyExpandedItems: MasterItem[]) => {
     loadingDetails.value.delete(itemToLoad.Nomor);
   }
 };
-
-// const handleDelete = () => {
-//   if (!selectedRow.value) return;
-//   dialogDelete.value = true;
-// };
-
-// const executeDelete = () => {
-//   if (!selectedRow.value) return;
-
-//   isDeleting.value = true;
-//   api.delete(`/mutasi-stok/${selectedRow.value.Nomor}`)
-//     .then(response => {
-//       toast.success(response.data.message);
-//       fetchMasterData();
-//       selected.value = [];
-//     })
-//     .catch(error => {
-//       const msg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
-//       toast.error(msg || 'Gagal menghapus data.');
-//     })
-//     .finally(() => {
-//       isDeleting.value = false;
-//       dialogDelete.value = false;
-//     });
-// };
 
 const printData = () => {
   if (!isSingleSelected.value) return;
@@ -253,7 +242,6 @@ const exportData = async (type: "header" | "detail") => {
     filters.endDate
   )}   |   Cabang : ${cabangLabel}`;
 
-  // === EXPORT HEADER (dari data yang tampil di halaman) ===
   if (type === "header") {
     if (masterData.value.length === 0) {
       toast.warning("Tidak ada data header untuk diekspor.");
@@ -305,7 +293,6 @@ const exportData = async (type: "header" | "detail") => {
     return;
   }
 
-  // === EXPORT DETAIL (dari server, filter sama dengan halaman) ===
   const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
 
   try {
@@ -320,7 +307,6 @@ const exportData = async (type: "header" | "detail") => {
       return;
     }
 
-    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
     let prevNomor = "";
     let groupNo = -1;
     const groupIds: number[] = [];
@@ -423,8 +409,6 @@ watch(filters, fetchMasterData, { deep: true });
       >
         Ubah
       </v-btn>
-      <!-- <v-btn v-if="authStore.can(MENU_ID, 'delete')" size="small" prepend-icon="mdi-delete" color="error"
-        :disabled="!isSingleSelected" @click="handleDelete">Hapus</v-btn> -->
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
@@ -437,7 +421,7 @@ watch(filters, fetchMasterData, { deep: true });
         Cetak
       </v-btn>
       <v-menu offset-y>
-        <template v-slot:activator="{ props }">
+        <template #activator="{ props }">
           <v-btn
             size="small"
             variant="tonal"
@@ -450,10 +434,10 @@ watch(filters, fetchMasterData, { deep: true });
         </template>
         <v-list density="compact">
           <v-list-item @click="exportData('header')">
-            <v-list-item-title>Export Header</v-list-item-title>
+            <v-list-item-title class="text-11">Export Header</v-list-item-title>
           </v-list-item>
           <v-list-item @click="exportData('detail')">
-            <v-list-item-title>Export Detail</v-list-item-title>
+            <v-list-item-title class="text-11">Export Detail</v-list-item-title>
           </v-list-item>
         </v-list>
       </v-menu>
@@ -461,7 +445,7 @@ watch(filters, fetchMasterData, { deep: true });
 
     <div class="browse-content">
       <div class="filter-section">
-        <span class="filter-label">Filter Periode:</span>
+        <span class="filter-label">Periode:</span>
         <v-text-field
           v-model="filters.startDate"
           type="date"
@@ -480,7 +464,7 @@ watch(filters, fetchMasterData, { deep: true });
           class="periode-field"
         />
 
-        <span class="filter-label ms-4">Cabang:</span>
+        <span class="filter-label ms-3">Cabang:</span>
         <v-select
           v-model="filters.cabang"
           :items="cabangList"
@@ -495,18 +479,25 @@ watch(filters, fetchMasterData, { deep: true });
 
         <v-spacer />
 
+        <div class="doc-counter-badge">
+          <v-icon size="14" color="#b71c1c">mdi-file-document-multiple-outline</v-icon>
+          <span class="tabular-num">{{ masterData.length }} Dokumen</span>
+        </div>
+
         <v-btn
           icon="mdi-refresh"
           variant="text"
           size="small"
           :loading="loading"
           class="btn-refresh"
+          title="Muat ulang data"
           @click="fetchMasterData"
         />
       </div>
 
       <div class="table-container">
         <AppDataTable
+          :key="tableKey"
           v-model="selected"
           v-model:expanded="expanded"
           :headers="headers"
@@ -514,9 +505,10 @@ watch(filters, fetchMasterData, { deep: true });
           :loading="loading"
           item-value="Nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
+          select-strategy="single"
           return-object
           show-expand
           @update:expanded="loadDetails"
@@ -570,44 +562,108 @@ watch(filters, fetchMasterData, { deep: true });
             :key="header.key"
           >
             <td>
-              <template v-if="header.key === 'Tanggal'">
-                {{ format(parseISO(item.Tanggal as string), "dd/MM/yyyy") }}
+              <template v-if="header.key === 'Nomor'">
+                <span class="font-weight-bold tabular-num">{{ item.Nomor }}</span>
+              </template>
+              <template v-else-if="header.key === 'Tanggal'">
+                <span class="tabular-num">
+                  {{ item.Tanggal ? format(parseISO(item.Tanggal as string), "dd/MM/yyyy") : "" }}
+                </span>
+              </template>
+              <template v-else-if="header.key === 'Jenis'">
+                <span v-if="item.Jenis" class="jenis-pill">{{ item.Jenis }}</span>
+              </template>
+              <template v-else-if="header.key === 'NoSO' || header.key === 'Invoice'">
+                <span class="tabular-num">{{ item[header.key] }}</span>
               </template>
               <template v-else>
-                {{ item[header.key] }}
+                {{ item[header.key as keyof MutasiStokHeader] }}
               </template>
             </td>
           </template>
 
+          <!-- Tabel Detail (Expand) -->
           <template #expanded-row="{ columns, item }">
             <tr>
               <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
-                    <div v-if="loadingDetails.has(item.Nomor)" class="text-center pa-4">
-                      <v-progress-circular indeterminate color="#b71c1c" size="24" />
-                      <div class="mt-2 text-caption">Memuat detail...</div>
+                    <!-- Header Kartu Detail -->
+                    <div class="detail-card-header">
+                      <div class="d-flex align-center ga-2">
+                        <v-icon size="15" color="#b71c1c">mdi-package-variant-closed</v-icon>
+                        <span class="detail-card-title">Rincian Barang Mutasi</span>
+                        <span class="detail-doc-chip tabular-num">{{ item.Nomor }}</span>
+                        <span v-if="item.Jenis" class="detail-jenis-text">• {{ item.Jenis }}</span>
+                      </div>
+
+                      <div
+                        v-if="!loadingDetails.has(item.Nomor) && details[item.Nomor]?.length"
+                        class="d-flex align-center ga-3"
+                      >
+                        <span class="detail-meta-pill tabular-num">
+                          {{ details[item.Nomor].length }} SKU
+                        </span>
+                        <span class="detail-total-pill tabular-num">
+                          Total: {{ getDetailTotalQty(item.Nomor).toLocaleString("id-ID") }} Pcs
+                        </span>
+                      </div>
                     </div>
-                    <v-data-table
-                      v-else
-                      :headers="detailHeaders"
-                      :items="details[item.Nomor]"
-                      density="compact"
-                      class="detail-table"
-                      :items-per-page="-1"
-                      hide-default-footer
-                    >
-                      <template #bottom></template>
-                    </v-data-table>
+
+                    <!-- Loading State -->
+                    <div v-if="loadingDetails.has(item.Nomor)" class="detail-state-box">
+                      <v-progress-circular indeterminate color="#b71c1c" size="22" width="2.5" />
+                      <span>Memuat rincian barang...</span>
+                    </div>
+
+                    <!-- Empty State -->
                     <div
-                      v-if="
-                        !loadingDetails.has(item.Nomor) &&
-                        (!details[item.Nomor] || details[item.Nomor].length === 0)
-                      "
-                      class="text-center py-2 text-caption"
+                      v-else-if="!details[item.Nomor] || details[item.Nomor].length === 0"
+                      class="detail-state-box"
                     >
-                      Tidak ada data detail.
+                      <v-icon size="16" color="grey">mdi-information-outline</v-icon>
+                      <span>Tidak ada rincian barang untuk dokumen ini.</span>
                     </div>
+
+                    <!-- Tabel Rincian Barang -->
+                    <template v-else>
+                      <v-data-table
+                        :headers="detailHeaders"
+                        :items="details[item.Nomor]"
+                        density="compact"
+                        class="detail-table"
+                        :items-per-page="-1"
+                        hide-default-footer
+                      >
+                        <template #[`item.no`]="{ index }">
+                          <span class="tabular-num text-medium-emphasis">{{ index + 1 }}</span>
+                        </template>
+
+                        <template #[`item.Kode`]="{ value }">
+                          <span class="font-weight-bold tabular-num">{{ value }}</span>
+                        </template>
+
+                        <template #[`item.Ukuran`]="{ value }">
+                          <span v-if="value" class="size-tag">{{ value }}</span>
+                        </template>
+
+                        <template #[`item.Qty`]="{ value }">
+                          <span class="font-weight-bold tabular-num">
+                            {{ Number(value || 0).toLocaleString("id-ID") }}
+                          </span>
+                        </template>
+
+                        <template #bottom></template>
+                      </v-data-table>
+
+                      <!-- Footer Ringkasan Detail -->
+                      <div class="detail-card-footer">
+                        <span class="detail-footer-label">Total Quantity Mutasi</span>
+                        <span class="detail-footer-value tabular-num">
+                          {{ getDetailTotalQty(item.Nomor).toLocaleString("id-ID") }} Pcs
+                        </span>
+                      </div>
+                    </template>
                   </div>
                 </div>
               </td>
@@ -616,29 +672,11 @@ watch(filters, fetchMasterData, { deep: true });
         </AppDataTable>
       </div>
     </div>
-
-    <!-- <v-dialog v-model="dialogDelete" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">Konfirmasi Hapus</v-card-title>
-        <v-card-text>
-          Yakin ingin menghapus Mutasi Stok nomor <strong>{{ selectedRow?.Nomor }}</strong>?
-          <br />
-          Tindakan ini tidak dapat dibatalkan.
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn text @click="dialogDelete = false" :disabled="isDeleting">Batal</v-btn>
-          <v-btn color="error" variant="tonal" @click="executeDelete" :loading="isDeleting">
-            Ya, Hapus
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog> -->
   </PageLayout>
 </template>
 
 <style scoped>
-/* Layout full height + tema merah lokal (DESIGN.md 10.3) */
+/* Layout full height + tema merah lokal */
 .browse-content {
   display: flex;
   flex-direction: column;
@@ -653,22 +691,40 @@ watch(filters, fetchMasterData, { deep: true });
 .btn-primary-red {
   background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
   color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
 }
+
 .btn-primary-red:hover {
   filter: brightness(1.08);
 }
+
 .btn-header-action {
   background-color: rgba(183, 28, 28, 0.08) !important;
   color: #b71c1c !important;
-  font-weight: 700;
-  border: 1px solid rgba(183, 28, 28, 0.2);
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border: 1px solid rgba(183, 28, 28, 0.22) !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
 }
+
 .btn-header-action:hover:not(:disabled) {
   background-color: rgba(183, 28, 28, 0.14) !important;
 }
+
 .btn-header-action:disabled {
   opacity: 0.4;
 }
+
 .btn-primary-red:focus-visible,
 .btn-header-action:focus-visible {
   outline: 2px solid #b71c1c;
@@ -678,60 +734,83 @@ watch(filters, fetchMasterData, { deep: true });
 /* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
-  padding: 8px 10px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   gap: 8px;
   background-color: rgba(183, 28, 28, 0.03);
-  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
 }
 
-.filter-label,
-.filter-sep {
+.filter-label {
   font-size: 12px;
   font-weight: 600;
-  color: #b71c1c;
+  color: rgba(var(--v-theme-on-surface), 0.78);
 }
+
 .filter-sep {
   font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.65);
 }
 
 .filter-section .periode-field {
   flex: none;
-  width: 150px;
+  width: 145px;
 }
+
 .filter-section .cabang-field {
   flex: none;
-  width: 220px;
+  width: 215px;
 }
 
 .filter-section .periode-field :deep(.v-field),
 .filter-section .cabang-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
   width: 100%;
-  font-size: 11px;
+  font-size: 11px !important;
   border-radius: 8px !important;
   background-color: rgba(183, 28, 28, 0.03) !important;
-  border: 1px solid rgba(183, 28, 28, 0.25) !important;
   box-shadow: none !important;
 }
+
 .filter-section .periode-field :deep(.v-field__outline),
 .filter-section .cabang-field :deep(.v-field__outline) {
-  display: none !important;
+  color: #b71c1c;
+  --v-field-border-opacity: 0.25;
 }
-.filter-section .periode-field :deep(.v-field--focused),
-.filter-section .cabang-field :deep(.v-field--focused) {
-  border-color: #b71c1c !important;
-  background-color: rgba(183, 28, 28, 0.07) !important;
+
+.filter-section .periode-field :deep(.v-field--focused .v-field__outline),
+.filter-section .cabang-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
 }
+
+.filter-section .periode-field :deep(input),
+.filter-section .cabang-field :deep(.v-select__selection-text) {
+  font-size: 11px !important;
+}
+
 .filter-section .cabang-field :deep(.v-field__append-inner .v-icon) {
   color: #b71c1c !important;
+}
+
+.doc-counter-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background-color: rgba(183, 28, 28, 0.06);
+  border: 1px solid rgba(183, 28, 28, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+  color: #b71c1c;
 }
 
 .btn-refresh {
   color: #b71c1c !important;
 }
 
-/* ══════════ TABEL ══════════ */
+/* ══════════ TABEL UTAMA ══════════ */
 .table-container {
   flex-grow: 1;
   min-height: 0;
@@ -777,26 +856,40 @@ watch(filters, fetchMasterData, { deep: true });
   color: #ffffff !important;
 }
 
-/* Sel data (sel baris expand dikecualikan supaya padding-nya tetap 0) */
-.desktop-table :deep(td:not(.expanded-cell)) {
+/* Sel data tabel utama */
+.desktop-table :deep(tbody > tr > td:not(.expanded-cell)) {
   font-size: 11px !important;
   padding: 0 8px !important;
-  height: 36px !important;
+  height: 32px !important;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.desktop-table :deep(tbody tr:nth-child(even) > td) {
+.desktop-table :deep(tbody > tr:nth-child(even) > td:not(.expanded-cell)) {
   background-color: rgba(183, 28, 28, 0.025);
 }
-.desktop-table :deep(tbody tr:hover > td) {
+
+.desktop-table :deep(tbody > tr:hover > td:not(.expanded-cell)) {
   background-color: rgba(183, 28, 28, 0.07);
 }
 
-/* Baris terpilih */
 .desktop-table :deep(tr.v-data-table__selected > td),
 .desktop-table :deep(tr.v-data-table__tr--selected > td) {
   background-color: rgba(183, 28, 28, 0.12) !important;
+}
+
+.jenis-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background-color: rgba(183, 28, 28, 0.07);
+  color: #8e0000;
+  font-weight: 600;
+  font-size: 10.5px;
+}
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Header kustom (resize kolom) */
@@ -850,10 +943,11 @@ watch(filters, fetchMasterData, { deep: true });
   justify-content: flex-start;
   align-items: flex-start;
 
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.02);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.16);
+  border-left: 3px solid #b71c1c;
 
-  padding: 16px 16px 16px 64px;
+  padding: 12px 16px 12px 54px;
   width: fit-content;
   min-width: 100%;
   box-sizing: border-box;
@@ -861,12 +955,68 @@ watch(filters, fetchMasterData, { deep: true });
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 600px;
+  max-width: 760px;
   background-color: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-left: 3px solid #b71c1c;
-  border-radius: 4px;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+  border-radius: 8px;
   overflow: hidden;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+.detail-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  background-color: rgba(183, 28, 28, 0.05);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+}
+
+.detail-card-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.detail-doc-chip {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.detail-jenis-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.detail-meta-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.75);
+}
+
+.detail-total-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: rgba(183, 28, 28, 0.1);
+  color: #b71c1c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.detail-state-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
 .detail-table :deep(thead tr th) {
@@ -874,8 +1024,56 @@ watch(filters, fetchMasterData, { deep: true });
   color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
+  font-size: 10.5px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  border-bottom: 2px solid #8e0000 !important;
+}
+
+.detail-table :deep(tbody tr td) {
   font-size: 11px !important;
-  height: 32px !important;
+  height: 28px !important;
+  padding: 0 8px !important;
+  cursor: default !important;
+}
+
+.detail-table :deep(tbody tr:nth-child(even) td) {
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.detail-table :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.05) !important;
+}
+
+.size-tag {
+  display: inline-block;
+  min-width: 26px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: rgba(var(--v-theme-on-surface), 0.06);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.detail-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: rgba(183, 28, 28, 0.04);
+  border-top: 1px solid rgba(183, 28, 28, 0.15);
+}
+
+.detail-footer-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(var(--v-theme-on-surface), 0.75);
+}
+
+.detail-footer-value {
+  font-size: 12px;
+  font-weight: 800;
+  color: #b71c1c;
 }
 
 /* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
@@ -888,6 +1086,7 @@ watch(filters, fetchMasterData, { deep: true });
   border-radius: 8px;
   background-color: rgba(183, 28, 28, 0.05);
 }
+
 .desktop-table :deep(.items-per-page-select .v-field__outline) {
   color: rgba(183, 28, 28, 0.25) !important;
 }
@@ -903,6 +1102,7 @@ watch(filters, fetchMasterData, { deep: true });
   background-color: rgba(183, 28, 28, 0.06) !important;
   border: none !important;
 }
+
 .desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
 .desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
 .desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
@@ -913,5 +1113,9 @@ watch(filters, fetchMasterData, { deep: true });
 .desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
   background-color: #b71c1c !important;
   color: #ffffff !important;
+}
+
+.text-11 {
+  font-size: 11px !important;
 }
 </style>

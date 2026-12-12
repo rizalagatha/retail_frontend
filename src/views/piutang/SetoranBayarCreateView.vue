@@ -15,6 +15,7 @@ import InvoiceSearchModal from "@/components/lookup/InvoiceSearchModal.vue";
 import SoSearchModal from "@/components/lookup/SoSearchModal.vue";
 import { AxiosError } from "axios";
 import { formatRupiah } from "@/utils/formatRupiah";
+import type { DataTableHeader } from "vuetify";
 
 // --- Tipe Data ---
 interface Header {
@@ -38,6 +39,7 @@ interface Header {
   minimalPercent?: number;
   containsCustomOrDtf?: boolean;
 }
+
 interface Item {
   id: number;
   invoice: string;
@@ -53,6 +55,7 @@ interface Item {
   keterangan: string;
   angsur: string;
 }
+
 interface Customer {
   kode: string;
   nama: string;
@@ -60,6 +63,7 @@ interface Customer {
   kota: string;
   telp: string;
 }
+
 interface Akun {
   kode: string;
   nama: string;
@@ -104,7 +108,7 @@ const pageTitle = computed(() =>
 const requiredPermission = computed(() => (isEditMode.value ? "edit" : "insert"));
 const cabangUser = computed(() => authStore.user?.cabang ?? "");
 
-const initialHeaderState: Header = {
+const createInitialHeader = (): Header => ({
   nomor: "",
   tanggal: format(new Date(), "yyyy-MM-dd"),
   customer: { kode: "", nama: "", alamat: "", kota: "", telp: "" },
@@ -122,8 +126,9 @@ const initialHeaderState: Header = {
   minimalDp: 0,
   minimalPercent: 30,
   containsCustomOrDtf: false,
-};
-const header = reactive<Header>({ ...initialHeaderState });
+});
+
+const header = reactive<Header>(createInitialHeader());
 const items = ref<Item[]>([]);
 
 const isLoading = ref(true);
@@ -132,18 +137,6 @@ const focusedRowId = ref<number | string>(-1);
 const isSoSearchVisible = ref(false);
 const lockSoMode = ref(false);
 const statusSo = ref<"AKTIF" | "PASIF" | "">("");
-
-// handler untuk header.nominal
-function onHeaderNominalFocus() {
-  focusedRowId.value = "header_nominal";
-}
-function onHeaderNominalBlur() {
-  focusedRowId.value = -1;
-}
-function onHeaderNominalUpdate(val: string | number) {
-  // val bisa string (formatted) atau number (ketika user ketik)
-  header.nominal = Number(String(val).replace(/[^0-9]/g, "")) || 0;
-}
 
 const dialog = reactive({
   customerSearch: false,
@@ -156,20 +149,75 @@ const dialogConfirm = reactive({ show: false, title: "", text: "", onConfirm: ()
 const isPosted = ref(false);
 const dialogBk = ref(false);
 
-const tableHeaders = [
-  { title: "No. Invoice", key: "invoice", width: "150px" },
-  { title: "Tgl Invoice", key: "tanggal", width: "110px" },
-  { title: "TOP", key: "top", align: "end", width: "70px" },
-  { title: "Jatuh Tempo", key: "jatuhTempo", width: "110px" },
-  { title: "Nominal", key: "nominal", align: "end", width: "120px" },
-  { title: "Terbayar", key: "terbayar", align: "end", width: "120px" },
-  { title: "Sisa Piutang", key: "sisa", align: "end", width: "120px" },
-  { title: "Bayar", key: "bayar", align: "end", width: "150px" },
-  { title: "Lunasi", key: "lunasi", align: "center", sortable: false, width: "80px" },
-  { title: "Tgl Bayar", key: "tglBayar", width: "130px" },
-  { title: "Keterangan", key: "keterangan", width: "200px" },
-  { title: "Actions", key: "actions", sortable: false, width: "50px" },
-] as const;
+const tableHeaders: DataTableHeader[] = [
+  { title: "NO.", key: "no", sortable: false, align: "center", width: "44px" },
+  { title: "NO. INVOICE / BK", key: "invoice", sortable: false, width: "165px" },
+  { title: "TGL INVOICE", key: "tanggal", sortable: false, align: "center", width: "96px" },
+  { title: "TOP", key: "top", sortable: false, align: "end", width: "56px" },
+  { title: "JATUH TEMPO", key: "jatuhTempo", sortable: false, align: "center", width: "96px" },
+  { title: "NOMINAL", key: "nominal", sortable: false, align: "end", width: "115px" },
+  { title: "TERBAYAR", key: "terbayar", sortable: false, align: "end", width: "115px" },
+  { title: "SISA PIUTANG", key: "sisa", sortable: false, align: "end", width: "115px" },
+  { title: "BAYAR", key: "bayar", sortable: false, align: "end", width: "135px" },
+  {
+    title: "LUNASI",
+    key: "lunasi",
+    sortable: false,
+    align: "center",
+    width: "64px",
+  },
+  { title: "TGL BAYAR", key: "tglBayar", sortable: false, width: "120px" },
+  { title: "KETERANGAN", key: "keterangan", sortable: false, width: "175px" },
+  { title: "AKSI", key: "actions", sortable: false, align: "center", width: "48px" },
+];
+
+// --- Computed ---
+const canEditForm = computed(
+  () => authStore.can(MENU_ID, requiredPermission.value) && !isPosted.value
+);
+
+const validItems = computed(() => items.value.filter((i) => i.invoice && i.invoice.trim() !== ""));
+
+const overAllocatedCount = computed(
+  () => validItems.value.filter((item) => Number(item.bayar || 0) > Number(item.sisa || 0)).length
+);
+
+// --- Helpers ---
+const moveCursorToEnd = (event: Event) => {
+  const target = event.target as HTMLInputElement | null;
+  if (!target) return;
+  requestAnimationFrame(() => {
+    const len = target.value.length;
+    target.setSelectionRange(len, len);
+  });
+};
+
+const getRowTextColor = (item: Item): string => {
+  if (!item.invoice) return "";
+  if (Number(item.bayar || 0) > Number(item.sisa || 0)) return "row-warning-amber";
+  if (Number(item.bayar || 0) > 0 && Number(item.bayar || 0) === Number(item.sisa || 0)) {
+    return "row-paid-green";
+  }
+  return "";
+};
+
+function onHeaderNominalFocus(event: Event) {
+  focusedRowId.value = "header_nominal";
+  moveCursorToEnd(event);
+}
+
+function onHeaderNominalBlur() {
+  focusedRowId.value = -1;
+}
+
+function onHeaderNominalUpdate(val: string | number) {
+  header.nominal = Number(String(val).replace(/[^0-9]/g, "")) || 0;
+}
+
+function onItemBayarFocus(item: Item, event: Event) {
+  focusedRowId.value = item.id;
+  moveCursorToEnd(event);
+}
 
 // --- Methods ---
 const calculateTotals = () => {
@@ -182,7 +230,7 @@ const addNewRow = () => {
   const lastItem = items.value[items.value.length - 1];
   if (!lastItem || lastItem.invoice) {
     items.value.push({
-      id: Date.now(),
+      id: Date.now() + Math.random(),
       invoice: "",
       tanggal: "",
       top: 0,
@@ -198,6 +246,7 @@ const addNewRow = () => {
     });
   }
 };
+
 const removeRow = (id: number) => {
   items.value = items.value.filter((item) => item.id !== id);
   if (items.value.length === 0) addNewRow();
@@ -207,21 +256,31 @@ const removeRow = (id: number) => {
 const onCustomerSelected = (customer: Customer) => {
   header.customer = customer;
   dialog.customerSearch = false;
-  items.value = []; // Reset grid saat ganti customer
+  items.value = [];
   addNewRow();
+  calculateTotals();
 };
 
 const openRekeningSearch = () => {
   dialog.rekeningSearch = true;
 };
+
 const onRekeningSelected = (akun: Akun) => {
   header.akun = akun;
   dialog.rekeningSearch = false;
 };
 
-const openUnpaidInvoiceSearch = (index: number) => {
+const getTargetRowIndex = (index?: number): number => {
+  if (typeof index === "number") return index;
+  const emptyIdx = items.value.findIndex((i) => !i.invoice);
+  if (emptyIdx !== -1) return emptyIdx;
+  addNewRow();
+  return items.value.length - 1;
+};
+
+const openUnpaidInvoiceSearch = (index?: number) => {
   if (!header.customer.kode) return toast.error("Pilih customer terlebih dahulu.");
-  activeRowIndex.value = index;
+  activeRowIndex.value = getTargetRowIndex(index);
   dialog.invoiceSearch = true;
 };
 
@@ -248,7 +307,7 @@ const handleLunasi = (item: Item) => {
     const sisaSetoran =
       header.nominal -
       items.value.filter((i) => i.id !== item.id).reduce((sum, i) => sum + (i.bayar || 0), 0);
-    item.bayar = Math.min(item.sisa, sisaSetoran);
+    item.bayar = Math.max(0, Math.min(item.sisa, sisaSetoran));
   } else {
     item.bayar = 0;
   }
@@ -256,7 +315,9 @@ const handleLunasi = (item: Item) => {
 };
 
 const resetForm = () => {
-  Object.assign(header, initialHeaderState);
+  Object.assign(header, createInitialHeader());
+  lockSoMode.value = false;
+  statusSo.value = "";
   items.value = [];
   addNewRow();
   markAsSaved();
@@ -275,6 +336,7 @@ const showConfirmation = (title: string, text: string, onConfirm: () => void) =>
 };
 
 const executeSave = async () => {
+  if (isSaving.value) return;
   isSaving.value = true;
   try {
     const payload = { header, items: items.value, isNew: !isEditMode.value };
@@ -283,7 +345,6 @@ const executeSave = async () => {
 
     markAsSaved();
 
-    // Arahkan ke halaman cetak
     const nomorSetoran = response.data.nomor;
     const url = router.resolve({ name: "CetakSetoranBayar", params: { nomor: nomorSetoran } }).href;
     window.open(url, "_blank");
@@ -298,20 +359,21 @@ const executeSave = async () => {
 };
 
 const handleSave = () => {
-  // Validasi frontend
   if (!header.customer.kode) return toast.error("Customer harus diisi.");
   if (!header.nominal || header.nominal <= 0) return toast.error("Nominal setoran harus diisi.");
   if (header.sisa < 0)
     return toast.error("Sisa setoran tidak boleh minus. Periksa kembali alokasi pembayaran.");
 
-  // --- VALIDASI TANGGAL HARI INI ---
   const today = format(new Date(), "yyyy-MM-dd");
   if (header.tanggal !== today) {
     return toast.error(`Tanggal Setoran harus hari ini (${today}).`);
   }
-  // ---------------------------------
 
-  showConfirmation("Konfirmasi Simpan", "Apakah Anda yakin ingin menyimpan data ini?", executeSave);
+  showConfirmation(
+    "Konfirmasi Simpan Setoran",
+    `Simpan setoran dari ${header.customer.nama} sebesar ${formatRupiah(header.nominal)}?`,
+    executeSave
+  );
 };
 
 const handleCancel = () => {
@@ -322,14 +384,16 @@ const handleCancel = () => {
   );
 };
 
+const closeForm = () => {
+  markAsSaved();
+  router.push({ name: "SetoranBayar" });
+};
+
 const handleClose = () => {
-  showConfirmation("Konfirmasi Tutup", "Tutup form dan kembali ke halaman browse?", () =>
-    router.push({ name: "SetoranBayar" })
-  );
+  showConfirmation("Konfirmasi Tutup", "Tutup form dan kembali ke halaman browse?", closeForm);
 };
 
 const openSoSearch = () => {
-  // kalau sudah locked via SO, biarkan tetap buka? Delphi: cuma boleh pilih SO jika customer diisi
   if (!header.customer || !header.customer.kode) {
     toast.error("Pilih customer terlebih dahulu.");
     return;
@@ -341,7 +405,6 @@ const onSoSelected = async (item: { Nomor: string; KdCus?: string; Customer?: st
   try {
     isLoading.value = true;
 
-    // Ambil detail SO terbaru dari backend
     const resp = await api.get(`/setoran-bayar-form/so/${encodeURIComponent(item.Nomor)}`);
     const data = resp.data;
 
@@ -350,10 +413,8 @@ const onSoSelected = async (item: { Nomor: string; KdCus?: string; Customer?: st
       return;
     }
 
-    // 1️⃣ Set nomor SO
     header.nomorSo = data.nomor || item.Nomor;
 
-    // 2️⃣ Set customer
     if (data.customer?.kode) {
       header.customer = {
         kode: data.customer.kode,
@@ -372,27 +433,19 @@ const onSoSelected = async (item: { Nomor: string; KdCus?: string; Customer?: st
       };
     }
 
-    // 3️⃣ Minimal DP, total DP, sisa minimal DP
-    header.minimalDp = Number(data.minimalDp || 0); // TOTAL dp wajib (30/50%)
-    header.totalDp = Number(data.totalDp || 0); // sudah dibayar
-    header.sisaMinimalDp = Number(data.sisaMinimalDp || 0); // kekurangan DP
+    header.minimalDp = Number(data.minimalDp || 0);
+    header.totalDp = Number(data.totalDp || 0);
+    header.sisaMinimalDp = Number(data.sisaMinimalDp || 0);
     header.minimalPercent = Number(data.minimalPercent || 30);
     header.containsCustomOrDtf = !!data.containsCustomOrDtf;
 
-    // 4️⃣ Nominal default → sisa minimal DP (boleh diubah oleh user)
     header.nominal = Math.round(header.sisaMinimalDp);
-
-    // 5️⃣ Isi field "terbayar" dan "sisa"
     header.terbayar = header.totalDp;
     header.sisa = Math.max(0, header.minimalDp - header.totalDp);
 
-    // 6️⃣ Kunci customer jika SO dipilih
     lockSoMode.value = true;
-
-    // 7️⃣ Set status aktif/pasif
     statusSo.value = data.soAktif === "Y" ? "AKTIF" : "PASIF";
 
-    // 8️⃣ Jika SO sudah jadi invoice → load invoice grid
     if (data.isInvoiced) {
       toast.info("Memuat invoice dari SO...");
 
@@ -422,7 +475,6 @@ const onSoSelected = async (item: { Nomor: string; KdCus?: string; Customer?: st
       calculateTotals();
     }
 
-    // Tutup modal
     isSoSearchVisible.value = false;
   } catch (error) {
     console.error("onSoSelected error", error);
@@ -436,33 +488,28 @@ const clearSo = () => {
   header.nomorSo = "";
   header.minimalDp = 0;
   lockSoMode.value = false;
-
-  // Reset nominal
+  statusSo.value = "";
   header.nominal = 0;
-
-  // Reset grid
   items.value = [];
   addNewRow();
-
+  calculateTotals();
   toast.info("Nomor SO dibersihkan.");
 };
 
-const openBkSearch = (index: number) => {
+const openBkSearch = (index?: number) => {
   if (!header.customer.kode) return toast.error("Pilih customer terlebih dahulu.");
-  activeRowIndex.value = index;
+  activeRowIndex.value = getTargetRowIndex(index);
   dialogBk.value = true;
 };
 
 const onBkSelected = (bk: BiayaKirimLookupInvoice) => {
   dialogBk.value = false;
 
-  // Validasi duplikasi menggunakan properti yang sudah pasti ada (Nomor)
   const isDuplicate = items.value.some((item) => item.invoice === bk.Nomor);
   if (isDuplicate) return toast.warning("Biaya Kirim tersebut sudah ada dalam daftar.");
 
   const targetItem = items.value[activeRowIndex.value];
   if (targetItem) {
-    // Mapping data secara aman tanpa type casting 'any'
     Object.assign(targetItem, {
       invoice: bk.Nomor,
       tanggal: bk.Tanggal,
@@ -474,19 +521,17 @@ const onBkSelected = (bk: BiayaKirimLookupInvoice) => {
     });
   }
 
-  // Tambahkan baris kosong baru di bawahnya agar kasir bisa input invoice lain
   addNewRow();
 };
 
 const handleInvoiceKeydown = (e: KeyboardEvent, index: number) => {
-  if (lockSoMode.value) return;
+  if (lockSoMode.value || isPosted.value) return;
 
   switch (e.key) {
     case "F1":
       e.preventDefault();
       openUnpaidInvoiceSearch(index);
       break;
-
     case "F2":
       e.preventDefault();
       openBkSearch(index);
@@ -495,23 +540,15 @@ const handleInvoiceKeydown = (e: KeyboardEvent, index: number) => {
 };
 
 // --- WATCHERS (UNSAVED CHANGES) ---
-// Pantau perubahan pada header dan items
 watch(
-  [items, header], // Pantau array items dan object header
+  [items, header],
   () => {
-    // Abaikan jika sedang loading awal atau saving
     if (isLoading.value || isSaving.value) return;
 
-    // Cek apakah ada data yang "bermakna" (bukan baris kosong default)
-    // atau header sudah diisi (customer dipilih)
     const hasItems = items.value.some((i) => i.invoice !== "" || i.nominal > 0);
     const hasHeader = header.customer.kode !== "" || header.nominal > 0;
 
-    if (hasItems || hasHeader) {
-      uiStore.setUnsavedChanges(true);
-    } else {
-      uiStore.setUnsavedChanges(false);
-    }
+    uiStore.setUnsavedChanges(hasItems || hasHeader);
   },
   { deep: true }
 );
@@ -537,7 +574,6 @@ onMounted(() => {
       .then((response) => {
         const data = response.data;
 
-        // --- Isi header ---
         header.nomor = data.header.nomor;
         header.tanggal = format(new Date(data.header.tanggal), "yyyy-MM-dd");
         header.customer = {
@@ -567,7 +603,6 @@ onMounted(() => {
           : "";
         header.nomorSo = data.header.nomorSo;
 
-        // --- Isi detail grid ---
         items.value = data.items.map((item: Partial<Item>) => ({
           id: Date.now() + Math.random(),
           invoice: item.invoice || "",
@@ -577,8 +612,8 @@ onMounted(() => {
           nominal: item.nominal || 0,
           terbayar: item.terbayar || 0,
           sisa: item.sisa || 0,
-          bayar: 0, // default 0
-          tglBayar: format(new Date(), "yyyy-MM-dd"), // default hari ini
+          bayar: 0,
+          tglBayar: format(new Date(), "yyyy-MM-dd"),
           lunasi: false,
           keterangan: item.keterangan || "",
           angsur: item.angsur || "",
@@ -586,7 +621,6 @@ onMounted(() => {
         addNewRow();
         calculateTotals();
 
-        // --- Cek posting ---
         isPosted.value = data.header.isPosted;
         if (isPosted.value) {
           toast.warning("Data ini sudah di-posting oleh finance dan tidak bisa diubah.");
@@ -604,7 +638,6 @@ onMounted(() => {
         isLoading.value = false;
       });
   } else {
-    // Mode baru
     resetForm();
     isLoading.value = false;
   }
@@ -617,438 +650,500 @@ watch(() => header.nominal, calculateTotals);
   <PageLayout :title="pageTitle" desktop-mode icon="mdi-cash-multiple">
     <template #header-actions>
       <v-btn
+        v-if="canEditForm"
         size="small"
-        color="primary"
-        @click="handleSave"
-        :loading="isSaving"
         prepend-icon="mdi-content-save"
-        :disabled="!authStore.can(MENU_ID, requiredPermission)"
+        class="btn-primary-red"
+        :loading="isSaving"
+        @click="handleSave"
       >
         Simpan
       </v-btn>
-      <v-btn size="small" @click="handleCancel" prepend-icon="mdi-refresh">Batal</v-btn>
-      <v-btn size="small" @click="handleClose" prepend-icon="mdi-close">Tutup</v-btn>
+      <v-btn
+        v-if="!isPosted"
+        size="small"
+        prepend-icon="mdi-refresh"
+        class="btn-header-action"
+        @click="handleCancel"
+      >
+        Batal
+      </v-btn>
+      <v-btn size="small" prepend-icon="mdi-close" class="btn-header-action" @click="handleClose">
+        Tutup
+      </v-btn>
     </template>
 
     <div class="form-grid-container">
+      <!-- Kolom Kiri: Informasi Setoran -->
       <div class="left-column">
-        <div class="desktop-form-section header-section">
-          <v-row dense>
-            <v-col cols="6">
-              <v-text-field
-                label="Cabang"
-                :model-value="cabangUser"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="6">
-              <v-text-field
-                label="Nomor"
-                v-model="header.nomor"
-                readonly
-                filled
-                density="compact"
-                hide-details
+        <div class="desktop-form-section header-section panel-card">
+          <div class="panel-heading">
+            <span>Informasi Setoran</span>
+            <div class="d-flex align-center ga-1">
+              <v-chip
+                v-if="isPosted"
+                size="x-small"
+                color="amber-darken-3"
+                variant="flat"
+                class="font-weight-bold text-white"
               >
-                <template #append-inner
-                  ><span v-if="!isEditMode" class="text-caption text-disabled"
-                    >&lt;Baru&gt;</span
-                  ></template
-                >
-              </v-text-field>
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Tanggal"
-                v-model="header.tanggal"
-                type="date"
-                variant="outlined"
-                density="compact"
-                hide-details
-                :min="format(new Date(), 'yyyy-MM-dd')"
-                :max="format(new Date(), 'yyyy-MM-dd')"
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Customer"
-                v-model="header.customer.nama"
-                readonly
-                :disabled="lockSoMode"
-                @click="
-                  () => {
-                    if (!lockSoMode) dialog.customerSearch = true;
-                  }
-                "
-                prepend-inner-icon="mdi-magnify"
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="12">
-              <v-text-field
-                label="Alamat"
-                v-model="header.customer.alamat"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="6">
-              <v-text-field
-                label="Kota"
-                v-model="header.customer.kota"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
-            <v-col cols="6">
-              <v-text-field
-                label="Telepon"
-                v-model="header.customer.telp"
-                readonly
-                filled
-                density="compact"
-                hide-details
-              />
-            </v-col>
+                POSTED
+              </v-chip>
+              <v-chip size="x-small" color="red-darken-4" variant="tonal" class="font-weight-bold">
+                {{ cabangUser || "-" }}
+              </v-chip>
+            </div>
+          </div>
 
-            <v-col cols="12">
-              <v-radio-group
-                v-model="header.jenisSetor"
-                inline
-                label="Jenis Setor"
-                density="compact"
-                hide-details
-              >
-                <v-radio label="Tunai" value="TUNAI"></v-radio>
-                <v-radio label="Transfer" value="TRANSFER"></v-radio>
-                <v-radio label="QRIS" value="QRIS"></v-radio>
-                <v-radio label="Giro" value="GIRO"></v-radio>
-              </v-radio-group>
-            </v-col>
+          <!-- Nomor & Tanggal -->
+          <div class="kv-box">
+            <span class="kv-label">Nomor Setoran</span>
+            <span class="kv-value doc-number tabular-num">
+              {{ header.nomor || "Otomatis saat simpan" }}
+            </span>
+          </div>
 
-            <!-- Panel Transfer -->
+          <v-text-field
+            v-model="header.tanggal"
+            label="Tanggal Setor *"
+            type="date"
+            variant="outlined"
+            density="compact"
+            hide-details
+            :min="format(new Date(), 'yyyy-MM-dd')"
+            :max="format(new Date(), 'yyyy-MM-dd')"
+            :readonly="isPosted"
+            class="form-field"
+          />
+
+          <!-- Customer -->
+          <v-text-field
+            v-model="header.customer.nama"
+            label="Customer *"
+            readonly
+            :disabled="lockSoMode || isPosted"
+            prepend-inner-icon="mdi-account-search-outline"
+            :append-inner-icon="!lockSoMode && !isPosted ? 'mdi-magnify' : undefined"
+            placeholder="Klik untuk pilih customer..."
+            density="compact"
+            hide-details
+            variant="outlined"
+            class="form-field"
+            @click="
+              () => {
+                if (!lockSoMode && !isPosted) dialog.customerSearch = true;
+              }
+            "
+            @click:append-inner="
+              () => {
+                if (!lockSoMode && !isPosted) dialog.customerSearch = true;
+              }
+            "
+          />
+
+          <!-- Kartu Info Customer Ringkas -->
+          <div class="customer-card">
+            <template v-if="header.customer.kode">
+              <div class="d-flex align-center justify-space-between mb-1">
+                <span class="cust-code tabular-num">{{ header.customer.kode }}</span>
+                <span v-if="header.customer.telp" class="cust-meta tabular-num">
+                  {{ header.customer.telp }}
+                </span>
+              </div>
+              <div class="cust-addr">
+                {{ header.customer.alamat || "-" }}
+                <span v-if="header.customer.kota"> • {{ header.customer.kota }}</span>
+              </div>
+            </template>
+            <div v-else class="cust-empty">
+              Pilih customer terlebih dahulu sebelum memilih SO atau invoice.
+            </div>
+          </div>
+
+          <!-- Metode Pembayaran -->
+          <div class="sub-box">
+            <div class="sub-box-title">Metode Setoran</div>
+            <v-radio-group
+              v-model="header.jenisSetor"
+              inline
+              density="compact"
+              hide-details
+              :disabled="isPosted"
+              class="radio-compact"
+            >
+              <v-radio label="Tunai" value="TUNAI" />
+              <v-radio label="Transfer" value="TRANSFER" />
+              <v-radio label="QRIS" value="QRIS" />
+              <v-radio label="Giro" value="GIRO" />
+            </v-radio-group>
+
+            <!-- Panel Transfer / QRIS -->
             <v-expand-transition>
               <div
                 v-if="header.jenisSetor === 'TRANSFER' || header.jenisSetor === 'QRIS'"
-                class="w-100"
+                class="d-flex flex-column ga-2 mt-2"
               >
-                <v-row dense>
-                  <v-col cols="6">
-                    <v-text-field
-                      label="No. Akun"
-                      v-model="header.akun.kode"
-                      readonly
-                      @click="openRekeningSearch"
-                      prepend-inner-icon="mdi-magnify"
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                  <v-col cols="6">
-                    <v-text-field
-                      label="No. Rekening"
-                      v-model="header.akun.rekening"
-                      readonly
-                      filled
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                  <v-col cols="12">
-                    <v-text-field
-                      label="Nama Bank / E-Wallet"
-                      v-model="header.akun.nama"
-                      readonly
-                      filled
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                  <v-col cols="12">
-                    <v-text-field
-                      label="Tgl. Transaksi"
-                      v-model="header.tanggalTransfer"
-                      type="date"
-                      variant="outlined"
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                </v-row>
+                <v-text-field
+                  v-model="header.akun.kode"
+                  label="Akun Bank / E-Wallet *"
+                  readonly
+                  prepend-inner-icon="mdi-bank-outline"
+                  append-inner-icon="mdi-magnify"
+                  placeholder="Pilih rekening..."
+                  density="compact"
+                  hide-details
+                  variant="outlined"
+                  :disabled="isPosted"
+                  class="form-field"
+                  @click="openRekeningSearch"
+                  @click:append-inner="openRekeningSearch"
+                />
+
+                <div v-if="header.akun.kode" class="kv-box py-1 px-2">
+                  <span class="kv-label">{{ header.akun.nama }}</span>
+                  <span class="kv-value tabular-num">{{ header.akun.rekening || "-" }}</span>
+                </div>
+
+                <v-text-field
+                  v-model="header.tanggalTransfer"
+                  label="Tgl. Transaksi"
+                  type="date"
+                  variant="outlined"
+                  density="compact"
+                  hide-details
+                  :readonly="isPosted"
+                  class="form-field"
+                />
               </div>
             </v-expand-transition>
 
             <!-- Panel Giro -->
             <v-expand-transition>
-              <div v-if="header.jenisSetor === 'GIRO'" class="w-100">
-                <v-row dense>
-                  <v-col cols="12">
-                    <v-text-field
-                      label="No. Giro"
-                      v-model="header.nomorGiro"
-                      variant="outlined"
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                  <v-col cols="6">
-                    <v-text-field
-                      label="Tgl. Giro"
-                      v-model="header.tanggalGiro"
-                      type="date"
-                      variant="outlined"
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                  <v-col cols="6">
-                    <v-text-field
-                      label="Jatuh Tempo"
-                      v-model="header.tanggalJatuhTempo"
-                      type="date"
-                      variant="outlined"
-                      density="compact"
-                      hide-details
-                    />
-                  </v-col>
-                </v-row>
+              <div v-if="header.jenisSetor === 'GIRO'" class="d-flex flex-column ga-2 mt-2">
+                <v-text-field
+                  v-model="header.nomorGiro"
+                  label="No. Giro *"
+                  variant="outlined"
+                  density="compact"
+                  hide-details
+                  :readonly="isPosted"
+                  class="form-field"
+                />
+                <div class="d-flex ga-2">
+                  <v-text-field
+                    v-model="header.tanggalGiro"
+                    label="Tgl. Giro"
+                    type="date"
+                    variant="outlined"
+                    density="compact"
+                    hide-details
+                    :readonly="isPosted"
+                    class="form-field"
+                  />
+                  <v-text-field
+                    v-model="header.tanggalJatuhTempo"
+                    label="Jatuh Tempo"
+                    type="date"
+                    variant="outlined"
+                    density="compact"
+                    hide-details
+                    :readonly="isPosted"
+                    class="form-field"
+                  />
+                </div>
               </div>
             </v-expand-transition>
+          </div>
 
-            <v-col cols="12">
-              <v-text-field
-                label="Keterangan"
-                v-model="header.keterangan"
-                rows="2"
-                variant="outlined"
-                density="compact"
-                hide-details
-              />
-            </v-col>
+          <!-- Referensi SO & Minimal DP -->
+          <div class="sub-box">
+            <div class="sub-box-title">Referensi SO & Nominal Setoran</div>
 
-            <v-divider class="my-4" />
-
-            <v-row dense>
-              <!-- NOMOR SO (6 kolom) -->
-              <v-col cols="12" md="6">
-                <v-text-field
-                  v-model="header.nomorSo"
-                  label="Nomor SO"
-                  readonly
-                  variant="outlined"
-                  density="compact"
-                  hide-details
-                >
-                  <template #append-inner>
-                    <v-btn
-                      icon="mdi-magnify"
-                      variant="text"
-                      density="compact"
-                      @click="openSoSearch"
-                    />
-                    <v-btn
-                      icon="mdi-close"
-                      variant="text"
-                      density="compact"
-                      v-if="header.nomorSo"
-                      @click="clearSo"
-                    />
-                  </template>
-                </v-text-field>
-              </v-col>
-
-              <!-- MINIMAL DP (Muncul hanya jika ada SO) -->
-              <v-col cols="12" md="6" v-if="header.nomorSo">
-                <v-text-field
-                  :model-value="formatRupiah(header.minimalDp)"
-                  :label="`Minimal DP (${header.minimalPercent || 30}%)`"
-                  readonly
-                  filled
-                  density="compact"
-                  hide-details
+            <v-text-field
+              v-model="header.nomorSo"
+              label="Nomor SO (Opsional untuk DP)"
+              readonly
+              variant="outlined"
+              density="compact"
+              hide-details
+              placeholder="Klik ikon cari untuk pilih SO..."
+              class="form-field mb-2"
+              @click="
+                () => {
+                  if (!isPosted) openSoSearch();
+                }
+              "
+            >
+              <template #append-inner>
+                <v-btn
+                  v-if="!isPosted"
+                  icon="mdi-magnify"
+                  variant="text"
+                  size="x-small"
+                  @click.stop="openSoSearch"
                 />
-              </v-col>
-
-              <!-- SPACER agar baris tetap seimbang (jika tidak ada SO minimal) -->
-              <v-col cols="12" md="4" v-else></v-col>
-
-              <!-- STATUS SO -->
-              <v-col cols="12" v-if="header.nomorSo">
-                <div
-                  v-if="statusSo === 'AKTIF'"
-                  class="pa-2 rounded bg-green-lighten-4 text-green-darken-3 text-caption"
-                >
-                  ✔ SO Aktif — Minimal DP terpenuhi
-                </div>
-
-                <div
-                  v-else-if="statusSo === 'PASIF'"
-                  class="pa-2 rounded bg-red-lighten-4 text-red-darken-3 text-caption"
-                >
-                  ✖ SO Pasif — Minimal DP belum terpenuhi
-                </div>
-              </v-col>
-
-              <!-- NOMINAL SETORAN (Selalu muncul) -->
-              <v-col cols="12" md="6">
-                <v-text-field
-                  :model-value="
-                    focusedRowId === 'header_nominal'
-                      ? header.nominal
-                      : formatRupiah(header.nominal)
-                  "
-                  @focus="onHeaderNominalFocus"
-                  @blur="onHeaderNominalBlur"
-                  @update:model-value="onHeaderNominalUpdate"
-                  label="Nominal Setoran"
-                  variant="outlined"
-                  density="compact"
-                  hide-details
-                  class="font-weight-bold"
-                  :readonly="isPosted"
+                <v-btn
+                  v-if="header.nomorSo && !isPosted"
+                  icon="mdi-close"
+                  variant="text"
+                  size="x-small"
+                  @click.stop="clearSo"
                 />
-              </v-col>
+              </template>
+            </v-text-field>
 
-              <!-- TERBAYAR (Selalu muncul) -->
-              <v-col cols="6" md="3">
-                <v-text-field
-                  :model-value="formatRupiah(header.terbayar)"
-                  label="Terbayar"
-                  readonly
-                  filled
-                  density="compact"
-                  hide-details
-                />
-              </v-col>
+            <template v-if="header.nomorSo">
+              <div class="kv-box kv-amber mb-2">
+                <span class="kv-label">Minimal DP ({{ header.minimalPercent || 30 }}%)</span>
+                <span class="kv-value tabular-num">{{ formatRupiah(header.minimalDp) }}</span>
+              </div>
 
-              <!-- SISA (Selalu muncul) -->
-              <v-col cols="6" md="3">
-                <v-text-field
-                  :model-value="formatRupiah(header.sisa)"
-                  label="Sisa"
-                  readonly
-                  filled
-                  density="compact"
-                  hide-details
-                />
-              </v-col>
-            </v-row>
-          </v-row>
+              <div v-if="statusSo === 'AKTIF'" class="status-banner status-active mb-2">
+                <v-icon size="14">mdi-check-circle</v-icon>
+                <span>SO Aktif — Minimal DP terpenuhi</span>
+              </div>
+
+              <div v-else-if="statusSo === 'PASIF'" class="status-banner status-pasif mb-2">
+                <v-icon size="14">mdi-alert-circle</v-icon>
+                <span>SO Pasif — Minimal DP belum terpenuhi</span>
+              </div>
+            </template>
+
+            <v-text-field
+              :model-value="
+                focusedRowId === 'header_nominal' ? header.nominal : formatRupiah(header.nominal)
+              "
+              label="Nominal Setoran *"
+              variant="outlined"
+              density="compact"
+              hide-details
+              :readonly="isPosted"
+              class="form-field nominal-input"
+              @focus="onHeaderNominalFocus"
+              @blur="onHeaderNominalBlur"
+              @update:model-value="onHeaderNominalUpdate"
+            />
+          </div>
+
+          <v-textarea
+            v-model="header.keterangan"
+            label="Keterangan"
+            rows="2"
+            variant="outlined"
+            density="compact"
+            hide-details
+            :readonly="isPosted"
+            placeholder="Catatan setoran pembayaran..."
+            class="form-field"
+          />
         </div>
       </div>
 
+      <!-- Kolom Kanan: Tabel Alokasi Invoice & Ringkasan -->
       <div class="right-column">
-        <div class="desktop-form-section d-flex flex-column fill-height">
-          <v-data-table
-            :headers="tableHeaders"
-            :items="items"
-            :loading="isLoading"
-            density="compact"
-            class="desktop-table fill-height-table"
-            fixed-header
-            :items-per-page="-1"
-          >
-            <template #[`item.invoice`]="{ item, index }">
-              <v-text-field
-                v-model="item.invoice"
-                variant="underlined"
-                density="compact"
-                hide-details
-                @keydown="handleInvoiceKeydown($event, index)"
-                :readonly="lockSoMode"
-                placeholder="F1 (Inv) / F2 (BK)..."
-              />
-            </template>
-            <template #[`item.tanggal`]="{ value }">
-              {{ value ? format(parseISO(value), "dd-MM-yyyy") : "" }}
-            </template>
-            <template #[`item.jatuhTempo`]="{ value }">
-              {{ value ? format(parseISO(value), "dd-MM-yyyy") : "" }}
-            </template>
-            <template #[`item.nominal`]="{ value }">
-              {{ formatRupiah(value) }}
-            </template>
-            <template #[`item.terbayar`]="{ value }">
-              {{ formatRupiah(value) }}
-            </template>
-            <template #[`item.sisa`]="{ value }">
-              {{ formatRupiah(value) }}
-            </template>
-            <template #[`item.bayar`]="{ item }">
-              <v-text-field
-                :model-value="focusedRowId === item.id ? item.bayar : formatRupiah(item.bayar)"
-                @focus="focusedRowId = item.id"
-                @blur="focusedRowId = -1"
-                @update:model-value="
-                  item.bayar = Number(String($event).replace(/[^0-9]/g, '')) || 0;
-                  calculateTotals();
-                "
-                variant="underlined"
-                density="compact"
-                hide-details
-                class="text-right"
-              />
-            </template>
-            <template #[`item.lunasi`]="{ item }">
-              <v-checkbox
-                v-model="item.lunasi"
-                @change="handleLunasi(item)"
-                hide-details
-                density="compact"
-              />
-            </template>
-            <template #[`item.tglBayar`]="{ item }">
-              <v-text-field
-                v-model="item.tglBayar"
-                type="date"
-                variant="underlined"
-                density="compact"
-                hide-details
-              />
-            </template>
-            <template #[`item.keterangan`]="{ item }">
-              <v-text-field
-                v-model="item.keterangan"
-                variant="underlined"
-                density="compact"
-                hide-details
-              />
-            </template>
-            <template #[`item.actions`]="{ item }">
+        <div class="table-panel">
+          <div class="table-panel-header">
+            <div class="d-flex align-center ga-3">
+              <span class="table-panel-title">Alokasi Pembayaran Invoice / Biaya Kirim</span>
+              <span v-if="overAllocatedCount > 0" class="legend-amber">
+                <span class="legend-dot-amber" />
+                {{ overAllocatedCount }} item melebihi sisa piutang
+              </span>
+              <span v-else-if="header.sisa < 0" class="legend-amber">
+                <span class="legend-dot-amber" />
+                Total bayar melebihi nominal setoran
+              </span>
+            </div>
+
+            <div v-if="!lockSoMode && !isPosted" class="d-flex align-center ga-2">
               <v-btn
-                icon="mdi-delete"
                 size="x-small"
-                variant="text"
-                color="error"
-                @click="removeRow(item.id)"
-              />
-            </template>
-            <template #bottom>
-              <div class="pa-2 text-right">
-                <v-btn
-                  size="small"
-                  @click="
-                    () => {
-                      if (!lockSoMode) addNewRow();
-                    }
-                  "
-                  :disabled="lockSoMode"
-                  prepend-icon="mdi-plus"
-                  variant="text"
-                  color="primary"
-                  >Tambah Invoice</v-btn
-                >
-              </div>
-            </template>
-          </v-data-table>
+                prepend-icon="mdi-file-document-outline"
+                class="btn-header-action"
+                @click="openUnpaidInvoiceSearch()"
+              >
+                Cari Invoice (F1)
+              </v-btn>
+              <v-btn
+                size="x-small"
+                prepend-icon="mdi-truck-delivery-outline"
+                class="btn-header-action"
+                @click="openBkSearch()"
+              >
+                Biaya Kirim (F2)
+              </v-btn>
+              <v-btn
+                size="x-small"
+                prepend-icon="mdi-plus"
+                class="btn-header-action"
+                @click="addNewRow"
+              >
+                Tambah Baris
+              </v-btn>
+            </div>
+          </div>
+
+          <div class="table-wrapper-scroll">
+            <v-data-table
+              :headers="tableHeaders"
+              :items="items"
+              :loading="isLoading"
+              density="compact"
+              class="desktop-table detail-table-grid"
+              fixed-header
+              :items-per-page="-1"
+              hide-default-footer
+            >
+              <template #item="{ item, index }">
+                <tr :class="getRowTextColor(item)">
+                  <td class="text-center tabular-num">{{ index + 1 }}</td>
+
+                  <td>
+                    <v-text-field
+                      v-model="item.invoice"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="F1 Inv / F2 BK..."
+                      class="cell-input"
+                      :append-inner-icon="!lockSoMode && !isPosted ? 'mdi-magnify' : undefined"
+                      :readonly="lockSoMode || isPosted"
+                      @click:append-inner="openUnpaidInvoiceSearch(index)"
+                      @keydown="handleInvoiceKeydown($event, index)"
+                    />
+                  </td>
+
+                  <td class="text-center tabular-num">
+                    {{ item.tanggal ? format(parseISO(item.tanggal), "dd-MM-yyyy") : "" }}
+                  </td>
+
+                  <td class="text-end tabular-num">
+                    {{ item.invoice ? item.top : "" }}
+                  </td>
+
+                  <td class="text-center tabular-num">
+                    {{ item.jatuhTempo ? format(parseISO(item.jatuhTempo), "dd-MM-yyyy") : "" }}
+                  </td>
+
+                  <td class="text-end tabular-num">
+                    {{ item.invoice ? formatRupiah(item.nominal) : "" }}
+                  </td>
+
+                  <td class="text-end tabular-num">
+                    {{ item.invoice ? formatRupiah(item.terbayar) : "" }}
+                  </td>
+
+                  <td class="text-end tabular-num font-weight-bold">
+                    {{ item.invoice ? formatRupiah(item.sisa) : "" }}
+                  </td>
+
+                  <td class="text-end">
+                    <v-text-field
+                      v-if="item.invoice"
+                      :model-value="
+                        focusedRowId === item.id ? item.bayar : formatRupiah(item.bayar)
+                      "
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      :readonly="isPosted"
+                      class="cell-input cell-input-num"
+                      @focus="onItemBayarFocus(item, $event)"
+                      @blur="focusedRowId = -1"
+                      @update:model-value="
+                        item.bayar = Number(String($event).replace(/[^0-9]/g, '')) || 0;
+                        calculateTotals();
+                      "
+                    />
+                  </td>
+
+                  <td class="text-center">
+                    <v-checkbox
+                      v-if="item.invoice"
+                      v-model="item.lunasi"
+                      hide-details
+                      density="compact"
+                      color="red-darken-4"
+                      :disabled="isPosted"
+                      class="d-inline-flex justify-center"
+                      @change="handleLunasi(item)"
+                    />
+                  </td>
+
+                  <td>
+                    <v-text-field
+                      v-if="item.invoice"
+                      v-model="item.tglBayar"
+                      type="date"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      :readonly="isPosted"
+                      class="cell-input"
+                    />
+                  </td>
+
+                  <td>
+                    <v-text-field
+                      v-if="item.invoice"
+                      v-model="item.keterangan"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      :readonly="isPosted"
+                      class="cell-input"
+                    />
+                  </td>
+
+                  <td class="text-center">
+                    <v-btn
+                      v-if="item.invoice && !lockSoMode && !isPosted"
+                      icon="mdi-delete-outline"
+                      size="x-small"
+                      variant="text"
+                      color="red-darken-4"
+                      title="Hapus baris"
+                      @click="removeRow(item.id)"
+                    />
+                  </td>
+                </tr>
+              </template>
+            </v-data-table>
+          </div>
+        </div>
+
+        <!-- Ringkasan & Bar Total Terbayar -->
+        <div class="summary-footer-bar">
+          <div class="summary-metrics">
+            <div class="sum-cell">
+              <span class="sum-label">Invoice Dialokasikan</span>
+              <span class="sum-val tabular-num">{{ validItems.length }} dokumen</span>
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Nominal Setoran</span>
+              <span class="sum-val tabular-num">{{ formatRupiah(header.nominal) }}</span>
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Sisa Setoran (Belum Dialokasi)</span>
+              <span
+                class="sum-val tabular-num"
+                :class="
+                  header.sisa < 0
+                    ? 'text-warning-amber'
+                    : header.sisa === 0 && header.nominal > 0
+                    ? 'text-success-green'
+                    : ''
+                "
+              >
+                {{ formatRupiah(header.sisa) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="grand-total-box">
+            <span class="gt-label">Total Terbayar</span>
+            <span class="gt-amount tabular-num">{{ formatRupiah(header.terbayar) }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -1060,18 +1155,21 @@ watch(() => header.nominal, calculateTotals);
       @close="dialog.customerSearch = false"
       @customer-selected="onCustomerSelected"
     />
+
     <RekeningSearchModal
       v-if="dialog.rekeningSearch"
       :cabang="authStore.user?.cabang || ''"
       @close="dialog.rekeningSearch = false"
       @selected="onRekeningSelected"
     />
+
     <UnpaidInvoiceSearchModal
       v-if="dialog.invoiceSearch"
       :customer-kode="header.customer.kode"
       @close="dialog.invoiceSearch = false"
       @invoice-selected="onUnpaidInvoiceSelected"
     />
+
     <SoSearchModal
       v-if="isSoSearchVisible"
       :cabang="authStore.user?.cabang || ''"
@@ -1080,6 +1178,7 @@ watch(() => header.nominal, calculateTotals);
       @close="isSoSearchVisible = false"
       @selected="onSoSelected"
     />
+
     <InvoiceSearchModal
       v-if="dialogBk"
       source="biaya-kirim"
@@ -1088,22 +1187,38 @@ watch(() => header.nominal, calculateTotals);
       @invoice-selected="onBkSelected"
     />
 
-    <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
-        <v-card-text>{{ dialogConfirm.text }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn text @click="dialogConfirm.show = false">Tidak</v-btn>
+    <!-- Dialog Konfirmasi -->
+    <v-dialog v-model="dialogConfirm.show" max-width="420px" persistent>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="white">mdi-help-circle-outline</v-icon>
+            <span>{{ dialogConfirm.title }}</span>
+          </div>
           <v-btn
-            color="primary"
-            variant="tonal"
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="dialogConfirm.show = false"
+          />
+        </div>
+        <v-card-text class="pa-4 confirm-body">{{ dialogConfirm.text }}</v-card-text>
+        <v-card-actions class="pa-3 confirm-actions">
+          <v-spacer />
+          <v-btn class="btn-header-action" size="small" @click="dialogConfirm.show = false">
+            Tidak
+          </v-btn>
+          <v-btn
+            class="btn-primary-red"
+            size="small"
             @click="
               dialogConfirm.onConfirm();
               dialogConfirm.show = false;
             "
-            >Ya, Lanjutkan</v-btn
           >
+            Ya, Lanjutkan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1111,17 +1226,452 @@ watch(() => header.nominal, calculateTotals);
 </template>
 
 <style scoped>
-.desktop-table :deep(thead tr th) {
-  background-color: #0d47a1 !important;
-  /* Biru Tua */
+/* ==========================================================================
+   APLIKASI RETAIL KAOSAN — TEMA MERAH (#B71C1C)
+   ========================================================================== */
+
+.form-grid-container,
+.dialog-card {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+
+/* Tombol Header */
+.btn-primary-red {
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
   color: #ffffff !important;
-  /* Teks Putih */
-  font-weight: bold !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.22) !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action:hover {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+.btn-primary-red:focus-visible,
+.btn-header-action:focus-visible {
+  outline: 2px solid #b71c1c;
+  outline-offset: 2px;
+}
+
+/* Tata Letak Form Terkunci Satu Layar */
+.form-grid-container {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  height: calc(100vh - 64px - 32px);
+  padding: 12px;
+  overflow: hidden;
+}
+
+.left-column,
+.right-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Panel Kolom Kiri */
+.left-column .panel-card {
+  background-color: rgb(var(--v-theme-surface)) !important;
+  border: 1px solid rgba(183, 28, 28, 0.18) !important;
+  border-radius: 10px !important;
+  padding: 12px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow-y: auto;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.18);
+}
+
+/* Blok Info Baca-Saja */
+.kv-box {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
+  border-left: 3px solid #b71c1c;
+}
+
+.kv-box.kv-amber {
+  background-color: rgba(178, 106, 0, 0.07);
+  border-left-color: #b26a00;
+}
+
+.kv-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.kv-value {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.kv-value.doc-number {
+  font-size: 13px;
+}
+
+/* Kartu Customer Ringkas */
+.customer-card {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border: 1px dashed rgba(183, 28, 28, 0.25);
+}
+
+.cust-code {
+  font-size: 11px;
+  font-weight: 800;
+  color: #b71c1c;
+}
+
+.cust-meta {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.cust-addr {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+}
+
+.cust-empty {
+  font-size: 10.5px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+/* Sub-box Pengelompokan */
+.sub-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(183, 28, 28, 0.16);
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.sub-box-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #b71c1c;
+  margin-bottom: 6px;
+}
+
+.radio-compact :deep(.v-label) {
+  font-size: 11px !important;
+  opacity: 1 !important;
+}
+
+.radio-compact :deep(.v-selection-control) {
+  min-height: 24px !important;
+  margin-right: 6px;
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.status-active {
+  background-color: rgba(46, 125, 50, 0.1);
+  color: #2e7d32;
+}
+
+.status-pasif {
+  background-color: rgba(183, 28, 28, 0.1);
+  color: #b71c1c;
+}
+
+/* Field Outlined Bertint Merah */
+.form-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+
+.form-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.3;
+}
+
+.form-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.form-field :deep(.v-label),
+.form-field :deep(input),
+.form-field :deep(textarea) {
+  font-size: 11px !important;
+}
+
+.nominal-input :deep(input) {
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  color: #b71c1c !important;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Panel Tabel Kolom Kanan */
+.table-panel {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid rgba(183, 28, 28, 0.18);
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: rgb(var(--v-theme-surface));
+}
+
+.table-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+  flex-shrink: 0;
+}
+
+.table-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.legend-amber {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: rgba(178, 106, 0, 0.1);
+  color: #b26a00;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.legend-dot-amber {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background-color: #b26a00;
+}
+
+.table-wrapper-scroll {
+  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Header Tabel Merah Datar */
+.desktop-table.detail-table-grid :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
-  height: 40px !important;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-bottom: none !important;
-  /* Supaya lebih rapi */
+  height: 36px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody td) {
+  font-size: 11px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:nth-child(even) td) {
+  background-color: rgba(183, 28, 28, 0.025);
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* Pewarnaan Baris */
+:deep(tr.row-warning-amber td) {
+  background-color: rgba(178, 106, 0, 0.08) !important;
+  color: #b26a00 !important;
+  font-weight: 600;
+}
+
+:deep(tr.row-paid-green td) {
+  background-color: rgba(46, 125, 50, 0.07) !important;
+}
+
+.text-warning-amber {
+  color: #b26a00 !important;
+}
+
+.text-success-green {
+  color: #2e7d32 !important;
+}
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Input dalam sel tabel */
+.cell-input :deep(.v-field) {
+  min-height: 26px !important;
+  height: 26px !important;
+  align-items: center !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+}
+
+.cell-input :deep(.v-field__append-inner) {
+  padding-top: 0 !important;
+  align-items: center !important;
+  height: 26px !important;
+}
+
+.cell-input :deep(.v-field__append-inner .v-icon) {
+  font-size: 15px !important;
+  color: #b71c1c;
+}
+
+.cell-input :deep(input) {
+  font-size: 11px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 4px !important;
+}
+
+.cell-input-num :deep(input) {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ringkasan & Bar Total Merah Datar */
+.summary-footer-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+  border-radius: 10px;
+  background-color: rgba(183, 28, 28, 0.03);
+  overflow: hidden;
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(135px, 1fr));
+  gap: 8px;
+  padding: 8px 12px;
+  align-items: center;
+}
+
+.sum-cell {
+  display: flex;
+  flex-direction: column;
+}
+
+.sum-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.sum-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.grand-total-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px 18px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  min-width: 310px;
+}
+
+.gt-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.gt-amount {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+/* Dialog Konfirmasi */
+.confirm-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.confirm-body {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.03);
 }
 </style>

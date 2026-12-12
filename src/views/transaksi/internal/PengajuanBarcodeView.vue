@@ -10,9 +10,9 @@ import * as XLSX from "xlsx";
 import axios, { AxiosError } from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
 import JsBarcode from "jsbarcode";
+import { formatRupiah } from "@/utils/formatRupiah";
 
 if (typeof window !== "undefined") {
-  // Menggabungkan tipe Window asli dengan properti JsBarcode
   (window as Window & { JsBarcode: typeof JsBarcode }).JsBarcode = JsBarcode;
 }
 
@@ -36,6 +36,7 @@ interface MasterItem {
   tglApproval: string | null;
   closing: "Y" | "N";
 }
+
 interface DetailItem {
   kode: string;
   nama: string;
@@ -44,14 +45,17 @@ interface DetailItem {
   harga: number;
   barcodeBaru?: string;
 }
+
 interface PengajuanExportRow {
   Tanggal?: string | Date;
   [key: string]: unknown;
 }
+
 interface DetailData {
   items: DetailItem[];
-  stickers: DetailItem[]; // Interface DetailItem bisa digunakan kembali
+  stickers: DetailItem[];
 }
+
 interface BarcodeItem {
   barcode: string;
   nama: string;
@@ -71,7 +75,8 @@ const details = ref<Record<string, DetailData>>({});
 const loading = ref(true);
 const loadingDetails = ref(new Set<string>());
 const selected = ref<MasterItem[]>([]);
-const expanded = ref<string[]>([]);
+const expanded = ref<MasterItem[]>([]);
+const tableKey = ref(0);
 const cabangList = ref<{ kode: string; nama: string }[]>([]);
 const isPrintDialogVisible = ref(false);
 const isPrintLoading = ref(false);
@@ -106,22 +111,22 @@ const canPrintBarcode = computed(() => isSingleSelected.value && !!selectedRow.v
 
 // --- Header Definisi (Ref & Width Angka) ---
 const headers = ref<DataTableHeader[]>([
-  { title: "", key: "data-table-expand", width: 50, fixed: true },
-  { title: "Nomor", key: "nomor", width: 180, fixed: true },
-  { title: "Tanggal", key: "tanggal", width: 120 },
+  { title: "", key: "data-table-expand", width: 46, fixed: true, sortable: false },
+  { title: "Nomor", key: "nomor", width: 175, fixed: true },
+  { title: "Tanggal", key: "tanggal", width: 115 },
   { title: "User", key: "usr", width: 120 },
-  { title: "Approved", key: "approved", width: 120 },
+  { title: "Approved", key: "approved", width: 130 },
   { title: "Tgl Approval", key: "tglApproval", width: 120 },
-  { title: "Closing", key: "closing", align: "center", width: 100 },
+  { title: "Closing", key: "closing", align: "center", width: 95 },
 ]);
 
 const detailHeaders = [
-  { title: "Kode", key: "kode", width: "150px" },
-  { title: "Nama Barang", key: "nama", width: "300px" },
-  { title: "Ukuran", key: "ukuran", width: "100px" },
-  { title: "Jumlah", key: "jumlah", align: "end", width: "100px" },
-  { title: "Harga", key: "harga", align: "end", width: "120px" },
-  { title: "Barcode Baru", key: "barcodeBaru", width: "150px" },
+  { title: "KODE", key: "kode", width: "160px" },
+  { title: "NAMA BARANG", key: "nama", width: "300px" },
+  { title: "UKURAN", key: "ukuran", align: "center", width: "80px" },
+  { title: "JUMLAH", key: "jumlah", align: "end", width: "90px" },
+  { title: "HARGA", key: "harga", align: "end", width: "115px" },
+  { title: "BARCODE BARU", key: "barcodeBaru", width: "145px" },
 ] as const;
 
 // --- Logic Resize Column ---
@@ -153,9 +158,16 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
-// --- Logic Selected Row ---
-const handleRowClick = (_event: Event, { item }: { item: MasterItem }) => {
-  selected.value = [item];
+// --- Logic Selected Row (10.8 & 10.8.1) ---
+const handleRowClick = (event: MouseEvent, { item }: { item: MasterItem }) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".v-selection-control, .v-btn")) return;
+
+  if (selected.value.length === 1 && selected.value[0].nomor === item.nomor) {
+    selected.value = [];
+  } else {
+    selected.value = [item];
+  }
 };
 
 // --- Methods ---
@@ -164,7 +176,6 @@ const fetchCabangList = async () => {
     const response = await api.get("/pengajuan-barcode/lookup/cabang");
     cabangList.value = response.data;
   } catch (error: unknown) {
-    // [PERBAIKAN]
     let msg = "Gagal memuat daftar cabang.";
     if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
     toast.error(msg);
@@ -178,6 +189,7 @@ const fetchMasterData = async () => {
   try {
     const response = await api.get("/pengajuan-barcode", { params: filters });
     masterData.value = response.data;
+    tableKey.value += 1;
   } catch (err) {
     const error = err as AxiosError<{ message?: string }>;
     toast.error(error.response?.data?.message || "Gagal mengambil data.");
@@ -188,7 +200,7 @@ const fetchMasterData = async () => {
 
 const loadDetails = async (newlyExpandedItems: MasterItem[]) => {
   const itemToLoad = newlyExpandedItems.find(
-    (item) => !details.value[item.nomor] && !loadingDetails.value.has(item.nomor)
+    (item) => item?.nomor && !details.value[item.nomor] && !loadingDetails.value.has(item.nomor)
   );
   if (!itemToLoad) return;
   const nomorToLoad = itemToLoad.nomor;
@@ -198,12 +210,11 @@ const loadDetails = async (newlyExpandedItems: MasterItem[]) => {
     const response = await api.get(`/pengajuan-barcode/details/${nomorToLoad}`);
     details.value[nomorToLoad] = response.data;
   } catch (error: unknown) {
-    // [PERBAIKAN]
     let msg = `Gagal memuat detail untuk ${nomorToLoad}`;
     if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
 
     toast.error(msg);
-    expanded.value = expanded.value.filter((nomor) => nomor !== nomorToLoad);
+    expanded.value = expanded.value.filter((item) => item.nomor !== nomorToLoad);
   } finally {
     loadingDetails.value.delete(nomorToLoad);
   }
@@ -252,11 +263,9 @@ const formatDateIndo = (dateString: string | Date | null | undefined) => {
   }).format(date);
 };
 
-// --- 2. Fungsi Export Data ---
+// --- Fungsi Export Data ---
 const exportData = async (type: "header" | "detail") => {
-  // === EXPORT HEADER ===
   if (type === "header") {
-    // Casting masterData.value ke Interface MasterItem
     const currentList = masterData.value as MasterItem[];
 
     if (currentList.length === 0) {
@@ -267,7 +276,6 @@ const exportData = async (type: "header" | "detail") => {
     try {
       toast.info("Membuat file Excel Header...");
 
-      // Mapping Header dengan Format Tanggal
       const formattedHeader = currentList.map((item) => ({
         ...item,
         tanggal: item.tanggal ? formatDateIndo(item.tanggal) : "",
@@ -280,58 +288,48 @@ const exportData = async (type: "header" | "detail") => {
       XLSX.writeFile(workbook, "Export_PengajuanBarcode_Header.xlsx");
       toast.success("File Header berhasil dibuat.");
     } catch (error: unknown) {
-      // [PERBAIKAN]
       toast.error("Gagal membuat file Excel.");
-      console.error(error); // Tetap log ke console untuk debug
+      console.error(error);
     }
-
-    // === EXPORT DETAIL ===
   } else if (type === "detail") {
     try {
       toast.info("Mengambil data detail dari server...");
 
-      // Request API dengan Generic Type
       const response = await api.get<PengajuanExportRow[]>("/pengajuan-barcode/export-details", {
         params: filters,
       });
 
-      const details = response.data;
+      const detailRows = response.data;
 
-      if (details.length === 0) {
+      if (detailRows.length === 0) {
         toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
         return;
       }
 
       toast.info("Membuat file Excel Detail...");
 
-      // Mapping Detail dengan Format Tanggal
-      const formattedDetail = details.map((row) => ({
+      const formattedDetail = detailRows.map((row) => ({
         ...row,
         Tanggal: row.Tanggal ? formatDateIndo(row.Tanggal) : "",
       }));
 
-      // Setup Layout Excel (Judul, Periode, Tabel)
       const title = "LAPORAN DETAIL PENGAJUAN BARCODE";
       const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
         filters.endDate
       )}`;
       const tableHeaders = Object.keys(formattedDetail[0]);
-
-      // Konversi ke Array Values (Type Safe)
       const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
 
       const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
 
       const worksheet = XLSX.utils.aoa_to_sheet(excelData);
 
-      // Merge Judul
       const merge = [
         { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
         { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
       ];
       worksheet["!merges"] = merge;
 
-      // Auto Width
       const colWidths = tableHeaders.map((header) => ({ wch: header.length + 5 }));
       worksheet["!cols"] = colWidths;
 
@@ -347,23 +345,24 @@ const exportData = async (type: "header" | "detail") => {
   }
 };
 
-// Method Baru: Cetak Form A4
+// Cetak Form A4
 const handleCetakA4 = () => {
   if (!isSingleSelected.value || !selectedRow.value) return;
 
   const url = router.resolve({
-    name: "CetakBarcodeBaruA4", // Sesuai route yang Anda berikan
+    name: "CetakBarcodeBaruA4",
     params: { nomor: selectedRow.value.nomor },
   }).href;
 
   window.open(url, "_blank");
 };
 
+// 10.2 Status peringatan / belum selesai memakai amber (#b26a00), bukan merah
 const getRowTextColor = (item: MasterItem): string => {
-  return !item.approved ? "text-red font-weight-bold" : "";
+  return !item.approved ? "text-unapproved font-weight-bold" : "";
 };
 
-// --- 1. Style Identik dengan Create View ---
+// --- Style Cetak Label XP-360B ---
 const printStylesXP360B = `
   @page { size: 68mm 15mm landscape; margin: 0 !important; }
   html, body { margin: 0; padding: 0; width: 68mm; background-color: #fff; }
@@ -394,7 +393,6 @@ const printStylesXP360B = `
   }
 `;
 
-// --- 2. Render Barcode Iframe (Murni untuk Printer) ---
 const generateBarcodesInIframe = (iframe: HTMLIFrameElement) => {
   const frameDoc = iframe.contentWindow?.document;
   if (frameDoc && window.JsBarcode) {
@@ -405,8 +403,8 @@ const generateBarcodesInIframe = (iframe: HTMLIFrameElement) => {
         try {
           window.JsBarcode(svgElement as SVGElement, barcodeValue, {
             format: "CODE128",
-            width: 1, // [KUNCI] Batang barcode tipis agar tidak menyatu
-            height: 20, // Tinggi yang pas untuk area 15mm
+            width: 1,
+            height: 20,
             displayValue: false,
             margin: 0,
           });
@@ -437,16 +435,14 @@ const barcodeSheets = computed(() => {
   return sheets;
 });
 
-// --- Methods Cetak ---
 const handleCetakBarcode = async () => {
   if (!canPrintBarcode.value || !selectedRow.value) return;
 
   isPrintLoading.value = true;
   isPrintDialogVisible.value = true;
-  itemsToPrint.value = []; // Reset data lama
+  itemsToPrint.value = [];
 
   try {
-    // [FIX] Menggunakan endpoint print-barcode untuk mengambil data dtl2
     const response = await api.get(
       `/pengajuan-barcode-form/print-barcode/${selectedRow.value.nomor}`
     );
@@ -460,7 +456,6 @@ const handleCetakBarcode = async () => {
       return;
     }
 
-    // Tunggu DOM Dialog render elemen SVG
     await nextTick();
     renderBarcodes();
   } catch (err: unknown) {
@@ -475,7 +470,6 @@ const handleCetakBarcode = async () => {
   }
 };
 
-// --- 3. Render Barcode Dialog (Untuk Pratinjau di Layar) ---
 const renderBarcodes = () => {
   barcodeSheets.value.forEach((sheet, sheetIndex) => {
     sheet.forEach((item, itemIndex) => {
@@ -484,7 +478,7 @@ const renderBarcodes = () => {
       if (canvas && item.barcode) {
         JsBarcode(canvas, item.barcode, {
           format: "CODE128",
-          width: 1.1, // Sedikit lebih lebar untuk layar monitor agar jelas
+          width: 1.1,
           height: 25,
           displayValue: false,
           margin: 0,
@@ -494,7 +488,6 @@ const renderBarcodes = () => {
   });
 };
 
-// --- 3. Update Fungsi triggerPrint ---
 const triggerPrint = () => {
   const printContent = document.getElementById("print-area-barcode");
   if (printContent) {
@@ -540,59 +533,68 @@ watch(filters, fetchMasterData, { deep: true });
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
         prepend-icon="mdi-plus"
-        color="primary"
+        class="btn-primary-red"
         @click="handleNew"
-        >Baru</v-btn
       >
+        Baru
+      </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
         prepend-icon="mdi-pencil"
-        @click="handleEdit"
+        class="btn-header-action"
         :disabled="!canEdit"
-        >Ubah</v-btn
+        @click="handleEdit"
       >
+        Ubah
+      </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'delete')"
         size="small"
         prepend-icon="mdi-delete"
-        color="error"
-        @click="handleDelete"
+        class="btn-header-action"
         :disabled="!canDelete"
-        >Hapus</v-btn
+        @click="handleDelete"
       >
+        Hapus
+      </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
         prepend-icon="mdi-printer"
-        color="primary"
-        @click="handleCetakA4"
+        class="btn-header-action"
         :disabled="!isSingleSelected"
+        @click="handleCetakA4"
       >
         Cetak Form (A4)
       </v-btn>
       <v-menu offset-y>
-        <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+        <template #activator="{ props }">
+          <v-btn
+            size="small"
+            prepend-icon="mdi-file-excel"
+            class="btn-header-action"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
-        <v-list density="compact">
+        <v-list density="compact" class="export-menu-list">
           <v-list-item @click="exportData('header')">
-            <v-list-item-title>Export Header</v-list-item-title>
+            <v-list-item-title class="text-11">Export Header</v-list-item-title>
           </v-list-item>
           <v-list-item @click="exportData('detail')">
-            <v-list-item-title>Export Detail</v-list-item-title>
+            <v-list-item-title class="text-11">Export Detail</v-list-item-title>
           </v-list-item>
         </v-list>
       </v-menu>
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
-        prepend-icon="mdi-printer"
-        color="success"
-        @click="handleCetakBarcode"
+        prepend-icon="mdi-barcode"
+        class="btn-header-action"
         :disabled="!canPrintBarcode"
+        @click="handleCetakBarcode"
       >
         Cetak Barcode Baru
       </v-btn>
@@ -600,44 +602,48 @@ watch(filters, fetchMasterData, { deep: true });
 
     <div class="browse-content">
       <div class="filter-section">
-        <v-label class="filter-label">Periode:</v-label>
+        <span class="filter-label">Periode:</span>
         <v-text-field
           v-model="filters.startDate"
           type="date"
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 180px"
+          class="filter-field"
+          style="width: 145px"
         />
-        <v-label class="mx-2">s/d</v-label>
+        <span class="filter-sep">s/d</span>
         <v-text-field
           v-model="filters.endDate"
           type="date"
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 180px"
+          class="filter-field"
+          style="width: 145px"
         />
         <v-select
-          label="Cabang"
           v-model="filters.cabang"
+          label="Cabang"
           :items="cabangList"
           item-title="nama"
           item-value="kode"
           density="compact"
           hide-details
           variant="outlined"
-          class="ms-4"
-          style="max-width: 200px"
+          class="filter-field ms-2"
+          style="width: 210px"
         />
         <v-spacer />
-        <div class="d-flex align-center ga-2 text-caption">
-          <v-icon color="red" icon="mdi-square-rounded" size="small"></v-icon> Belum di-Approve
+        <div class="legend-badge">
+          <span class="legend-dot-amber" />
+          <span>Belum di-Approve</span>
         </div>
       </div>
 
       <div class="table-container">
         <AppDataTable
+          :key="tableKey"
           v-model="selected"
           v-model:expanded="expanded"
           :headers="headers"
@@ -645,9 +651,10 @@ watch(filters, fetchMasterData, { deep: true });
           :loading="loading"
           item-value="nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
+          select-strategy="single"
           return-object
           show-expand
           @update:expanded="loadDetails"
@@ -704,11 +711,22 @@ watch(filters, fetchMasterData, { deep: true });
               <template v-if="header.key === 'tanggal'">
                 {{ item.tanggal ? format(parseISO(item.tanggal), "dd/MM/yyyy") : "" }}
               </template>
+              <template v-else-if="header.key === 'tglApproval'">
+                {{ item.tglApproval ? format(parseISO(item.tglApproval), "dd/MM/yyyy") : "" }}
+              </template>
               <template v-else-if="header.key === 'closing'">
-                <v-chip v-if="item.closing === 'Y'" size="x-small" color="success">YA</v-chip>
+                <v-chip
+                  v-if="item.closing === 'Y'"
+                  size="x-small"
+                  color="grey-darken-1"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  YA
+                </v-chip>
               </template>
               <template v-else>
-                {{ item[header.key] }}
+                {{ item[header.key as keyof MasterItem] }}
               </template>
             </td>
           </template>
@@ -716,11 +734,9 @@ watch(filters, fetchMasterData, { deep: true });
           <template #expanded-row="{ columns, item }">
             <tr>
               <td :colspan="columns.length" class="pa-0">
-                <div class="detail-container d-flex flex-column ga-4">
+                <div class="detail-container d-flex flex-column ga-3">
                   <div class="detail-table-wrapper">
-                    <div class="text-caption font-weight-bold pa-2 bg-grey-lighten-4">
-                      ITEM KAOS
-                    </div>
+                    <div class="detail-section-title">Item Kaos</div>
                     <v-data-table
                       :headers="detailHeaders"
                       :items="details[item.nomor]?.items"
@@ -728,16 +744,25 @@ watch(filters, fetchMasterData, { deep: true });
                       class="detail-table"
                       :items-per-page="-1"
                       hide-default-footer
-                    />
+                    >
+                      <template #[`item.jumlah`]="{ value }">
+                        <span class="tabular-num">
+                          {{ Number(value || 0).toLocaleString("id-ID") }}
+                        </span>
+                      </template>
+                      <template #[`item.harga`]="{ value }">
+                        <span class="tabular-num">
+                          {{ formatRupiah(Number(value || 0)) }}
+                        </span>
+                      </template>
+                    </v-data-table>
                   </div>
 
                   <div
                     v-if="details[item.nomor]?.stickers?.length > 0"
                     class="detail-table-wrapper"
                   >
-                    <div class="text-caption font-weight-bold pa-2 bg-amber-lighten-5 text-brown">
-                      STIKER TAMBAHAN
-                    </div>
+                    <div class="detail-section-title detail-section-amber">Stiker Tambahan</div>
                     <v-data-table
                       :headers="detailHeaders"
                       :items="details[item.nomor]?.stickers"
@@ -745,7 +770,18 @@ watch(filters, fetchMasterData, { deep: true });
                       class="detail-table"
                       :items-per-page="-1"
                       hide-default-footer
-                    />
+                    >
+                      <template #[`item.jumlah`]="{ value }">
+                        <span class="tabular-num">
+                          {{ Number(value || 0).toLocaleString("id-ID") }}
+                        </span>
+                      </template>
+                      <template #[`item.harga`]="{ value }">
+                        <span class="tabular-num">
+                          {{ formatRupiah(Number(value || 0)) }}
+                        </span>
+                      </template>
+                    </v-data-table>
                   </div>
                 </div>
               </td>
@@ -755,38 +791,64 @@ watch(filters, fetchMasterData, { deep: true });
       </div>
     </div>
 
+    <!-- Dialog Konfirmasi (10.5.1: judul merah tetap) -->
     <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
-        <v-card-text>{{ dialogConfirm.text }}</v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn text @click="dialogConfirm.show = false">Batal</v-btn>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="white">mdi-help-circle-outline</v-icon>
+            <span>{{ dialogConfirm.title }}</span>
+          </div>
           <v-btn
-            color="primary"
-            variant="tonal"
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="dialogConfirm.show = false"
+          />
+        </div>
+        <v-card-text class="pa-4 confirm-body">{{ dialogConfirm.text }}</v-card-text>
+        <v-card-actions class="pa-3 confirm-actions">
+          <v-spacer />
+          <v-btn class="btn-header-action" size="small" @click="dialogConfirm.show = false">
+            Batal
+          </v-btn>
+          <v-btn
+            class="btn-primary-red"
+            size="small"
             @click="
               dialogConfirm.onConfirm();
               dialogConfirm.show = false;
             "
-            >Ya, Lanjutkan</v-btn
           >
+            Ya, Lanjutkan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
+    <!-- Dialog Pratinjau Cetak Barcode (10.6: toolbar gradasi merah) -->
     <v-dialog v-model="isPrintDialogVisible" max-width="800px" scrollable>
-      <v-card>
-        <v-toolbar color="success" density="compact">
-          <v-toolbar-title class="text-subtitle-1">Pratinjau Cetak Barcode Baru</v-toolbar-title>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <v-toolbar class="dlg-head" density="compact">
+          <v-icon size="18" class="ms-3 me-2" color="white">mdi-barcode-scan</v-icon>
+          <v-toolbar-title class="text-subtitle-1 font-weight-bold text-white">
+            Pratinjau Cetak Barcode Baru
+          </v-toolbar-title>
           <v-spacer />
-          <v-btn icon="mdi-close" @click="isPrintDialogVisible = false" variant="text"></v-btn>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="isPrintDialogVisible = false"
+          />
         </v-toolbar>
 
         <v-card-text class="pa-4 bg-grey-lighten-4">
           <div v-if="isPrintLoading" class="text-center py-10">
-            <v-progress-circular indeterminate color="primary"></v-progress-circular>
-            <div class="mt-2 text-caption">Mengambil data Approval...</div>
+            <v-progress-circular indeterminate color="red-darken-4" />
+            <div class="mt-2 text-11">Mengambil data Approval...</div>
           </div>
 
           <div id="print-area-barcode">
@@ -800,8 +862,8 @@ watch(filters, fetchMasterData, { deep: true });
                 <div class="item-size">{{ item.ukuran }}</div>
 
                 <svg
-                  class="barcode-svg"
                   :id="`barcode-dialog-${sheetIndex}-${itemIndex}`"
+                  class="barcode-svg"
                   :data-barcode-value="item.barcode"
                 ></svg>
 
@@ -817,13 +879,15 @@ watch(filters, fetchMasterData, { deep: true });
         </v-card-text>
 
         <v-divider />
-        <v-card-actions class="pa-3">
+        <v-card-actions class="pa-3 confirm-actions">
           <v-spacer />
-          <v-btn variant="text" @click="isPrintDialogVisible = false">Tutup</v-btn>
+          <v-btn class="btn-header-action" size="small" @click="isPrintDialogVisible = false">
+            Tutup
+          </v-btn>
           <v-btn
-            color="success"
+            class="btn-primary-red"
+            size="small"
             prepend-icon="mdi-printer"
-            variant="flat"
             :disabled="isPrintLoading || itemsToPrint.length === 0"
             @click="triggerPrint"
           >
@@ -836,7 +900,52 @@ watch(filters, fetchMasterData, { deep: true });
 </template>
 
 <style scoped>
-/* --- Layout Full Height --- */
+/* ==========================================================================
+   BAGIAN 10 DESIGN.md — APLIKASI RETAIL KAOSAN (BROWSE)
+   ========================================================================== */
+
+/* 10.3 Override Tema Lokal */
+.browse-content,
+.dialog-card {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+
+/* 10.4 Tombol Header */
+.btn-primary-red {
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.22) !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+.btn-header-action:hover {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+.btn-primary-red:focus-visible,
+.btn-header-action:focus-visible {
+  outline: 2px solid #b71c1c;
+  outline-offset: 2px;
+}
+
+/* Layout Full Height */
 .browse-content {
   display: flex;
   flex-direction: column;
@@ -844,25 +953,73 @@ watch(filters, fetchMasterData, { deep: true });
   overflow: hidden;
 }
 
+/* 10.4 & 10.5.2 Bar Filter Tint Merah */
 .filter-section {
   flex-shrink: 0;
-  padding: 8px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
-  gap: 12px;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  gap: 8px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.78);
 }
 
-.filter-section:deep(.v-field--variant-filled .v-field__overlay) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+.filter-sep {
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.filter-field {
+  flex: none !important;
+}
+
+.filter-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+
+.filter-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.25;
+}
+
+.filter-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.filter-field :deep(.v-label),
+.filter-field :deep(input),
+.filter-field :deep(.v-select__selection-text) {
+  font-size: 11px !important;
+}
+
+.legend-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background-color: rgba(178, 106, 0, 0.08);
+  border: 1px solid rgba(178, 106, 0, 0.22);
+  font-size: 11px;
+  font-weight: 600;
+  color: #b26a00;
+}
+
+.legend-dot-amber {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background-color: #b26a00;
 }
 
 .table-container {
@@ -873,7 +1030,7 @@ watch(filters, fetchMasterData, { deep: true });
   overflow: hidden;
 }
 
-/* --- Tabel Style --- */
+/* --- Tabel Style (10.4 & 10.8) --- */
 .desktop-table {
   height: 100%;
   display: flex;
@@ -892,25 +1049,40 @@ watch(filters, fetchMasterData, { deep: true });
   min-width: 100%;
 }
 
-/* --- Header Resize --- */
-.resizable-header {
+/* Header Tabel Merah Datar Spesifisitas Tinggi */
+.desktop-table :deep(thead tr th.resizable-header) {
   position: relative;
-
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
-
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+  border-bottom: 2px solid #8e0000 !important;
   padding: 0 8px !important;
-
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.desktop-table :deep(tbody td) {
+  font-size: 11px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table :deep(tbody tr:nth-child(even) td) {
+  background-color: rgba(183, 28, 28, 0.025);
+}
+
+.desktop-table :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+.desktop-table :deep(tbody tr.v-data-table__selected td) {
+  background-color: rgba(183, 28, 28, 0.11) !important;
 }
 
 .header-content {
@@ -940,23 +1112,44 @@ watch(filters, fetchMasterData, { deep: true });
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgb(var(--v-theme-on-primary));
+  border-right: 2px solid #ffffff;
 }
 
-/* --- Detail Sticky --- */
+/* 10.4 & 10.8 Footer Paging AppDataTable */
+.desktop-table :deep(.custom-pagination-footer) {
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border-top: 1px solid rgba(183, 28, 28, 0.15) !important;
+  font-size: 11px !important;
+}
+
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn) {
+  background-color: rgba(183, 28, 28, 0.06);
+  color: #b71c1c;
+  font-size: 11px !important;
+}
+
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn:hover) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* --- Detail Sticky (10.4) --- */
 .detail-container {
   position: sticky;
   left: 0;
   z-index: 2;
-
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-
-  padding: 16px 16px 16px 64px;
+  background-color: rgba(183, 28, 28, 0.02);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+  border-left: 3px solid #b71c1c;
+  padding: 12px 16px 12px 54px;
   width: fit-content;
   min-width: 100%;
   box-sizing: border-box;
@@ -964,81 +1157,79 @@ watch(filters, fetchMasterData, { deep: true });
 
 .detail-table-wrapper {
   width: 100%;
-  max-width: 600px;
-
+  max-width: 820px;
   background-color: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 4px;
+  border: 1px solid rgba(183, 28, 28, 0.18);
+  border-radius: 8px;
   overflow: hidden;
+}
+
+.detail-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 10px;
+  color: #b71c1c;
+  background-color: rgba(183, 28, 28, 0.05);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+}
+
+.detail-section-title.detail-section-amber {
+  color: #b26a00;
+  background-color: rgba(178, 106, 0, 0.08);
+  border-bottom-color: rgba(178, 106, 0, 0.2);
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 32px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  padding: 0 8px !important;
 }
 
-/* Pewarnaan Baris */
-:deep(td.text-red) {
-  color: rgb(var(--v-theme-error)) !important;
+.detail-table :deep(tbody td) {
+  font-size: 11px !important;
+  height: 28px !important;
+  padding: 0 8px !important;
 }
 
-.barcode-container-main {
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status Data: Belum di-Approve memakai amber (10.2) */
+:deep(td.text-unapproved) {
+  color: #b26a00 !important;
+}
+
+/* Dialog Konfirmasi & Toolbar Modal (10.5.1 & 10.6) */
+.confirm-title,
+.dlg-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 12px;
-}
-
-.label-row-sheet {
-  background: white;
-  border: 1px dashed #bbb;
-  width: 68mm;
-  height: 15mm;
-  display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 0 1.5mm;
-  box-sizing: border-box;
-}
-
-.label-item-box {
-  width: 31mm;
-  height: 14mm;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  text-align: left;
-  overflow: hidden;
-  padding-top: 0.5mm;
-}
-
-/* Menggunakan Arial Narrow agar identik dengan BarcodeCreateView */
-.label-item-name {
-  font-family: "Arial Narrow", sans-serif;
-  font-size: 6pt;
+  padding: 8px 14px;
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-size: 12px;
   font-weight: 700;
-  white-space: nowrap;
-  width: 100%;
-  overflow: hidden;
-  color: #000;
 }
 
-.label-item-info {
-  font-family: Arial, sans-serif;
-  font-size: 5pt;
-  display: flex;
-  gap: 6px;
-  margin-bottom: 0.2mm;
-  color: #000;
+.confirm-body {
+  font-size: 11px;
+  line-height: 1.5;
 }
 
-.label-item-box svg {
-  width: 28mm !important;
-  height: 8mm !important;
-  /* Gunakan !important untuk memaksa driver printer */
-  margin: 0;
-  display: block;
+.confirm-actions {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+
+.text-11 {
+  font-size: 11px !important;
 }
 </style>
 
@@ -1056,10 +1247,8 @@ watch(filters, fetchMasterData, { deep: true });
 .label-pair-container {
   background: white;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-  /* Sifat box shadow ini akan otomatis hilang saat di-iframe-kan untuk print */
 }
 
-/* Memastikan elemen SVG bersih saat pratinjau */
 .barcode-svg rect {
   fill: #fff !important;
 }

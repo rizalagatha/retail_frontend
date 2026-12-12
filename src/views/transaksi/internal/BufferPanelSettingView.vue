@@ -6,7 +6,7 @@ import PageLayout from "@/components/PageLayout.vue";
 import { useAuthStore } from "@/stores/authStore";
 import AppDataTable from "@/components/AppDataTable.vue";
 import type { AxiosError } from "axios";
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 
 interface DataTableHeader {
   title: string;
@@ -23,12 +23,12 @@ interface BufferItem {
   kode: string;
   nama: string;
   ukuran: string;
-  kategori: "reg";
+  kategori: "reg" | "sea" | "ord" | string;
   avg_per_bulan: number;
   sales_kategori: "small" | "medium" | "large" | "xlarge" | null;
   is_pareto: boolean;
-  pareto_group: "pendek" | "panjang" | "polo" | null;
-  data_source: "pareto" | "pareto_small" | "toko_baru" | "tahun_lalu" | "fallback_5bln";
+  pareto_group: "pendek" | "panjang" | "polo" | "top10_global" | null;
+  data_source: "pareto" | "pareto_small" | "toko_baru" | "tahun_lalu" | "fallback_5bln" | "histori";
   buffer: number;
   min: number;
   max: number;
@@ -57,6 +57,8 @@ interface SpkDetail {
   spk_dateline: string;
 }
 
+type StockStatusType = "OVERSTOCK" | "RESTOCK!" | "KURANG" | "OK";
+
 const toast = useToast();
 const authStore = useAuthStore();
 
@@ -68,10 +70,10 @@ interface CabangList {
 const cabangList = ref<CabangList[]>([]);
 const selectedCabang = ref(authStore.user?.cabang || "");
 const periodeOptions = ref<string[]>([]);
-const selectedPeriode = ref<string | null>(null); // null = mode Live
+const selectedPeriode = ref<string | null>(null);
 const isExportingAll = ref(false);
 
-// --- STATE SETTING (Parameter) ---
+// --- STATE DIALOG ---
 const isSettingOpen = ref(false);
 const isInfoOpen = ref(false);
 const isConfigSaving = ref(false);
@@ -89,26 +91,24 @@ const settings = ref({
 });
 
 // --- STATE FILTER & PAGINATION ---
-const searchInput = ref(""); // Teks yang sedang diketik user di UI
-const debouncedSearch = ref(""); // Teks yang akan dipakai untuk komputasi filter
+const searchInput = ref("");
+const debouncedSearch = ref("");
 let searchTimeout: ReturnType<typeof setTimeout>;
 
-// Watcher untuk menunda kalkulasi sampai user berhenti mengetik (350ms)
 watch(searchInput, (newVal) => {
   clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
     debouncedSearch.value = newVal;
-    page.value = 1; // ← tambahkan ini
-  }, 350);
+    page.value = 1;
+  }, 300);
 });
 
 const filterSize = ref("Semua");
 const filterGrp = ref("Semua");
+const filterSalesKtg = ref("Semua");
+const filterStatus = ref<"Semua" | StockStatusType>("Semua");
 const page = ref(1);
 const itemsPerPage = ref(50);
-
-const filterSalesKtg = ref("Semua"); // small/medium/large/xlarge/Semua
-const filterPareto = ref("Semua"); // Pareto/NonPareto/Semua
 
 const tableContainerRef = ref<HTMLElement | null>(null);
 
@@ -116,7 +116,7 @@ const tableContainerRef = ref<HTMLElement | null>(null);
 const isLoading = ref(false);
 const isSaving = ref(false);
 const rawData = ref<BufferItem[]>([]);
-const selected = ref<BufferItem[]>([]); // Untuk checkbox jika diperlukan
+const selected = ref<BufferItem[]>([]);
 
 // --- LOGIC RESIZE COLUMN ---
 const resizingColumn = ref<DataTableHeader | null>(null);
@@ -147,37 +147,14 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
-// const glosarium = [
-//   { s: "AVG", d: "Average — Rata-rata penjualan harian" },
-//   { s: "AVG F.", d: "Average Final — Avg yang sudah dikalibrasi dengan metode MAX atau WA" },
-//   {
-//     s: "WA",
-//     d: "Weighted Average — Metode rata-rata berbobot: menggabungkan Avg Terkini dan Avg Tahun Lalu sesuai porsi bobot yang diatur",
-//   },
-//   {
-//     s: "MAX",
-//     d: "Metode ambil nilai tertinggi antara Avg Terkini vs Avg Tahun Lalu, dipakai saat selisih keduanya masih dalam batas threshold (stabil)",
-//   },
-//   { s: "DMD", d: "Demand — Perkiraan kebutuhan stok toko selama Lead Time: AVG Final × Lead Time" },
-//   { s: "BUF", d: "Buffer / Safety Stock — Cadangan pengaman: AVG Final × Safety Factor" },
-//   { s: "ALW", d: "Allowance — Bantalan ekstra antisipasi lonjakan mendadak: Demand × % Allowance" },
-//   { s: "MIN", d: "Stok Minimum — Batas bawah kritis persediaan toko: Demand + Buffer + Allowance" },
-//   { s: "MAX", d: "Stok Maksimum — Kapasitas optimal rak/gudang toko: Stok MIN + Demand" },
-//   {
-//     s: "ROP",
-//     d: "Reorder Point — Titik alarm restock: Demand + Buffer. Jika stok fisik ≤ ROP, segera ajukan pasokan ulang ke pusat",
-//   },
-//   { s: "SF", d: "Safety Factor — Pengali cadangan per kategori produk (Reguler/Sesional/Pesanan)" },
-//   {
-//     s: "LT",
-//     d: "Lead Time — Target jumlah hari toko harus mampu bertahan tanpa pasokan baru dari pusat",
-//   },
-//   { s: "SKU", d: "Stock Keeping Unit — Kode unik per barang per ukuran" },
-//   {
-//     s: "THN LALU",
-//     d: "Data penjualan periode musiman yang sama di tahun sebelumnya, digunakan untuk mendeteksi tren musiman",
-//   },
-// ];
+// --- HELPER STATUS STOK ---
+const getStockStatus = (item: BufferItem): StockStatusType => {
+  const real = Number(item.real_stok || 0);
+  if (real > item.max) return "OVERSTOCK";
+  if (item.rop !== undefined && real <= item.rop) return "RESTOCK!";
+  if (real < item.min) return "KURANG";
+  return "OK";
+};
 
 // --- STOK PER CABANG ---
 const isStokCabangDialogVisible = ref(false);
@@ -185,11 +162,11 @@ const selectedItemStokCabang = ref<BufferItem | null>(null);
 const stokPerCabang = ref<StokCabangItem[]>([]);
 const isLoadingStokCabang = ref(false);
 
+// --- SESIONAL ---
 const isSesionalDialogOpen = ref(false);
 const isExporting = ref(false);
 const sesionalItems = ref<SesionalItem[]>([]);
 const isSavingSesional = ref(false);
-
 const sesionalPage = ref(1);
 const sesionalItemsPerPage = ref(20);
 const sesionalSearch = ref("");
@@ -223,15 +200,16 @@ const kategoriOptions = [
 ];
 
 // --- DETAIL SPK PER SIZE ---
-// State
 const isSpkDetailOpen = ref(false);
+const isLoadingSpk = ref(false);
 const detailSpkList = ref<SpkDetail[]>([]);
 const selectedItemSpk = ref<BufferItem | null>(null);
 
-// Fungsi buka dialog
 const openDetailSpk = async (item: BufferItem) => {
   selectedItemSpk.value = item;
   isSpkDetailOpen.value = true;
+  isLoadingSpk.value = true;
+  detailSpkList.value = [];
   try {
     const res = await api.get("/buffer-panel/detail-spk", {
       params: { kode: item.kode, ukuran: item.ukuran },
@@ -239,18 +217,10 @@ const openDetailSpk = async (item: BufferItem) => {
     detailSpkList.value = res.data;
   } catch {
     toast.error("Gagal memuat detail SPK.");
+  } finally {
+    isLoadingSpk.value = false;
   }
 };
-
-// --- ANOMALI ---
-const anomaliFilter = ref<number | null>(null); // null = off, 4 = 4x, 3 = 3x, dst
-
-const anomaliOptions = [
-  { title: "Semua (tanpa filter)", value: null },
-  { title: "Kecualikan lonjakan ≥ 4x", value: 4 },
-  { title: "Kecualikan lonjakan ≥ 3x", value: 3 },
-  { title: "Kecualikan lonjakan ≥ 2x", value: 2 },
-];
 
 // --- FETCH & SAVE CONFIG CABANG ---
 const fetchConfig = async () => {
@@ -304,7 +274,6 @@ const saveBranchConfig = async () => {
 // --- FETCH CABANG & DATA PREVIEW ---
 const fetchCabangList = async () => {
   try {
-    // [UBAH] Arahkan ke endpoint yang baru kita buat
     const response = await api.get("/buffer-panel/cabang");
     cabangList.value = response.data;
 
@@ -350,7 +319,7 @@ const openStokCabang = async (item: BufferItem) => {
   }
 };
 
-// Fetch barang sesional dari backend
+// --- SESIONAL FETCH & SAVE ---
 const fetchSesionalItems = async () => {
   try {
     const res = await api.get("/buffer-panel/sesional", {
@@ -363,7 +332,6 @@ const fetchSesionalItems = async () => {
 };
 
 const saveSesional = async () => {
-  // Filter hanya yang sudah dipilih
   const toSave = sesionalItems.value.filter((i) => i.sales_kategori !== null);
 
   if (toSave.length === 0) {
@@ -385,7 +353,7 @@ const saveSesional = async () => {
   }
 };
 
-// --- LOGIKA KALKULASI OTOMATIS ---
+// --- SORTING & FILTERING ---
 const sizeOrder: Record<string, number> = {
   S: 1,
   M: 2,
@@ -399,42 +367,28 @@ const sizeOrder: Record<string, number> = {
 
 const processedData = computed(() => {
   return [...rawData.value].sort((a, b) => {
-    // 1. Urutkan berdasarkan Nama Barang (A-Z)
     if (a.nama < b.nama) return -1;
     if (a.nama > b.nama) return 1;
-
-    // 2. Jika Namanya sama, urutkan berdasarkan urutan Size yang logis
-    const orderA = sizeOrder[a.ukuran] || 99; // 99 untuk size tak dikenal
+    const orderA = sizeOrder[a.ukuran] || 99;
     const orderB = sizeOrder[b.ukuran] || 99;
-
     return orderA - orderB;
   });
 });
 
-// --- FILTERING UNTUK TABEL ---
-const filteredData = computed(() => {
+// Summary ringkasan status stok (berdasarkan data sebelum filter status agar klik kartu tetap akurat)
+const baseFilteredData = computed(() => {
   const q = debouncedSearch.value.trim().toLowerCase();
 
   return processedData.value.filter((p) => {
     const matchSize = filterSize.value === "Semua" || p.ukuran === filterSize.value;
     const matchGrp = filterGrp.value === "Semua" || p.kategori === filterGrp.value;
-
-    // Filter kategori sales
     const matchSalesKtg =
       filterSalesKtg.value === "Semua" ||
       (filterSalesKtg.value === "pareto" ? p.is_pareto : p.sales_kategori === filterSalesKtg.value);
 
-    // Filter pareto
-    const matchPareto =
-      filterPareto.value === "Semua"
-        ? true
-        : filterPareto.value === "pareto"
-        ? p.is_pareto
-        : !p.is_pareto;
-
-    if (!matchSize || !matchGrp || !matchSalesKtg || !matchPareto) return false;
-
+    if (!matchSize || !matchGrp || !matchSalesKtg) return false;
     if (!q) return true;
+
     return (
       String(p.nama || "")
         .toLowerCase()
@@ -446,11 +400,47 @@ const filteredData = computed(() => {
   });
 });
 
+const statusCounts = computed(() => {
+  const counts = { "RESTOCK!": 0, KURANG: 0, OVERSTOCK: 0, OK: 0 };
+  for (const item of baseFilteredData.value) {
+    if (item.real_stok === null || item.real_stok === undefined) continue;
+    counts[getStockStatus(item)]++;
+  }
+  return counts;
+});
+
+const filteredData = computed(() => {
+  if (filterStatus.value === "Semua") return baseFilteredData.value;
+  return baseFilteredData.value.filter((p) => getStockStatus(p) === filterStatus.value);
+});
+
+const hasActiveFilter = computed(
+  () =>
+    debouncedSearch.value !== "" ||
+    filterSize.value !== "Semua" ||
+    filterGrp.value !== "Semua" ||
+    filterSalesKtg.value !== "Semua" ||
+    filterStatus.value !== "Semua"
+);
+
+const resetAllFilters = () => {
+  clearSearch();
+  filterSize.value = "Semua";
+  filterGrp.value = "Semua";
+  filterSalesKtg.value = "Semua";
+  filterStatus.value = "Semua";
+  page.value = 1;
+};
+
 const paginatedData = computed(() => {
   const start = (page.value - 1) * itemsPerPage.value;
   const end = start + itemsPerPage.value;
   return filteredData.value.slice(start, end);
 });
+
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(filteredData.value.length / itemsPerPage.value))
+);
 
 // --- TOTALS ---
 const totals = computed(() => {
@@ -474,6 +464,19 @@ const isVirtualCabang = computed(
 );
 const isHistoricalMode = computed(() => !!selectedPeriode.value);
 
+const modeBannerMessage = computed(() => {
+  if (isHistoricalMode.value) {
+    return `Mode Histori (${selectedPeriode.value}) — Data arsip bersifat read-only dan tidak dapat diterapkan ulang ke toko.`;
+  }
+  if (selectedCabang.value === "KPR") {
+    return "Cabang KPR bersifat virtual — Demand KPR otomatis terakumulasi ke dalam perhitungan Buffer KDC Pusat.";
+  }
+  if (selectedCabang.value === "TOKO_BARU") {
+    return "Mode Simulasi Toko Baru — Menampilkan estimasi buffer awal sebelum toko beroperasi secara fisik.";
+  }
+  return "";
+});
+
 // --- SAVE FINAL KE DATABASE TOKO ---
 const saveFinalBuffer = async () => {
   if (filteredData.value.length === 0) return toast.warning("Tidak ada data untuk disimpan.");
@@ -492,8 +495,6 @@ const saveFinalBuffer = async () => {
       items: payload,
     });
     toast.success(response.data?.message || "Buffer berhasil diterapkan ke database Toko!");
-
-    // --> Tambahkan ini agar layar refresh dengan nilai buffer yang baru diupdate
     await fetchPreviewData();
   } catch (error: unknown) {
     const err = error as AxiosError<{ message?: string }>;
@@ -505,30 +506,28 @@ const saveFinalBuffer = async () => {
 
 const headers = computed<DataTableHeader[]>(() => {
   const baseHeaders: DataTableHeader[] = [
-    { title: "KODE", key: "kode", width: 130, fixed: true },
-    { title: "NAMA BARANG", key: "nama", width: 300 },
+    { title: "KODE", key: "kode", width: 125, fixed: true },
+    { title: "NAMA BARANG", key: "nama", width: 310 },
     { title: "SIZE", key: "ukuran", width: 70, align: "center" },
-    { title: "KATEGORI", key: "kategori", width: 100, align: "center" },
+    { title: "KATEGORI", key: "kategori", width: 95, align: "center" },
   ];
 
-  // Sembunyikan kolom ini jika cabang adalah KDC
   if (selectedCabang.value !== "KDC") {
     baseHeaders.push(
-      { title: "AVG/BULAN", key: "avg_per_bulan", width: 110, align: "end" },
-      { title: "KTG SALES", key: "sales_kategori", width: 110, align: "center" },
-      { title: "PARETO", key: "is_pareto", width: 80, align: "center" },
-      { title: "SUMBER DATA", key: "data_source", width: 120, align: "center" }
+      { title: "AVG/BULAN", key: "avg_per_bulan", width: 105, align: "end" },
+      { title: "KTG SALES", key: "sales_kategori", width: 105, align: "center" },
+      { title: "PARETO", key: "is_pareto", width: 85, align: "center" },
+      { title: "SUMBER DATA", key: "data_source", width: 115, align: "center" }
     );
   }
 
   baseHeaders.push(
-    { title: "BUFFER/MIN", key: "min", width: 100, align: "end" },
-    { title: "MAX", key: "max", width: 80, align: "end" }
+    { title: "BUFFER / MIN", key: "min", width: 105, align: "end" },
+    { title: "MAX", key: "max", width: 85, align: "end" }
   );
 
-  // KDC tidak butuh ROP
   if (selectedCabang.value !== "KDC") {
-    baseHeaders.push({ title: "ROP", key: "rop", width: 70, align: "end" });
+    baseHeaders.push({ title: "ROP", key: "rop", width: 75, align: "end" });
   }
 
   baseHeaders.push({ title: "STOK AKTUAL", key: "real_stok", width: 120, align: "end" });
@@ -544,7 +543,6 @@ const openSesionalDialog = async () => {
   sesionalPage.value = 1;
   sesionalSearch.value = "";
 
-  // Pastikan cabang sudah ada sebelum fetch
   if (!selectedCabang.value) {
     toast.warning("Pilih cabang terlebih dahulu.");
     return;
@@ -554,7 +552,7 @@ const openSesionalDialog = async () => {
   isSesionalDialogOpen.value = true;
 };
 
-/// --- EXPORT ---
+// --- EXPORT ---
 const exportBuffer = async () => {
   if (filteredData.value.length === 0) return toast.warning("Tidak ada data untuk diekspor.");
   isExporting.value = true;
@@ -626,17 +624,16 @@ const exportBuffer = async () => {
 
     sheet.columns = cols.map((c) => ({ width: c.width }));
 
-    // Header row
+    // Header row bertema Kaosan Crimson
     const headerRow = sheet.addRow(cols.map((c) => c.header));
-    headerRow.height = 22;
+    headerRow.height = 24;
     headerRow.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { bold: true, color: { argb: "FF0D47A1" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE3F2FD" } };
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFB71C1C" } };
       cell.alignment = { horizontal: "center", vertical: "middle" };
       cell.border = borderThin;
     });
 
-    // Warna per kategori sales
     const ktgBg: Record<string, string> = {
       small: "FFFFEBEE",
       medium: "FFFFF9C4",
@@ -645,25 +642,16 @@ const exportBuffer = async () => {
     };
 
     filteredData.value.forEach((item) => {
-      // Menentukan status dengan logika KURANG
-      let status = "OK";
-      if (item.real_stok > item.max) {
-        status = "OVERSTOCK";
-      } else if (item.rop !== undefined && item.real_stok <= item.rop) {
-        status = "RESTOCK!";
-      } else if (item.real_stok < item.min) {
-        status = "KURANG";
-      }
+      const status = getStockStatus(item);
 
-      // Menentukan warna font
       const statusColor =
         status === "OVERSTOCK"
-          ? "FFE65100" // Orange
+          ? "FFE65100"
           : status === "RESTOCK!"
-          ? "FFC62828" // Red
+          ? "FFC62828"
           : status === "KURANG"
-          ? "FFF9A825" // Yellow Darken
-          : "FF2E7D32"; // Green (OK)
+          ? "FFF9A825"
+          : "FF2E7D32";
 
       const values = cols.map((c) => {
         if (c.key === "_status") return status;
@@ -692,18 +680,15 @@ const exportBuffer = async () => {
         if (cols[colNum - 1]?.fmt) cell.numFmt = cols[colNum - 1].fmt!;
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
 
-        // Warna font kolom status
         if (cols[colNum - 1]?.key === "_status") {
           cell.font = { bold: true, color: { argb: statusColor } };
         }
-        // Warna font pareto
         if (cols[colNum - 1]?.key === "pareto_group" && item.is_pareto) {
           cell.font = { bold: true, color: { argb: "FF7B1FA2" } };
         }
       });
     });
 
-    // Grand total
     const totalRowNum = sheet.rowCount + 1;
     const totalValues = cols.map((c, i) => {
       if (i === 0) return "GRAND TOTAL :";
@@ -716,11 +701,12 @@ const exportBuffer = async () => {
       return "";
     });
     const totalRow = sheet.addRow(totalValues);
-    sheet.mergeCells(`A${totalRowNum}:G${totalRowNum}`);
+    const mergeEndCol = selectedCabang.value === "KDC" ? "C" : "G";
+    sheet.mergeCells(`A${totalRowNum}:${mergeEndCol}${totalRowNum}`);
     totalRow.height = 22;
     totalRow.eachCell({ includeEmpty: true }, (cell, colNum) => {
-      cell.font = { bold: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F5F5" } };
+      cell.font = { bold: true, color: { argb: "FFB71C1C" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFEBEE" } };
       cell.border = borderMedium;
       cell.alignment = { horizontal: cols[colNum - 1]?.align ?? "right", vertical: "middle" };
       if (cols[colNum - 1]?.fmt) cell.numFmt = cols[colNum - 1].fmt!;
@@ -749,7 +735,7 @@ const exportBuffer = async () => {
 
 const exportAllStores = async () => {
   isExportingAll.value = true;
-  toast.info("Mengambil data semua toko... Ini mungkin memakan waktu.");
+  toast.info("Mengambil data semua toko... Mohon tunggu sebentar.");
 
   try {
     const res = await api.get("/buffer-panel/export-all", {
@@ -783,28 +769,24 @@ const exportAllStores = async () => {
     sheet.columns = cols.map((c) => ({ width: c.width }));
 
     const headerRow = sheet.addRow(cols.map((c) => c.header));
-    headerRow.height = 22;
+    headerRow.height = 24;
     headerRow.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { bold: true, color: { argb: "FF0D47A1" } };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE3F2FD" } };
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFB71C1C" } };
       cell.alignment = { horizontal: "center", vertical: "middle" };
       cell.border = borderThin;
     });
 
-    // Alternating background warna per cabang, biar gampang dibaca mata
-    // saat data dari banyak toko digabung jadi 1 sheet panjang.
     let toggle = false;
     for (const cab of allData) {
-      const bg = toggle ? "FFF3F8FD" : "FFFFFFFF";
+      const bg = toggle ? "FFFFF5F5" : "FFFFFFFF";
       toggle = !toggle;
 
-      if (cab.items.length === 0) continue; // skip cabang tanpa data (mis. histori kosong)
+      if (cab.items.length === 0) continue;
 
       cab.items.forEach((item) => {
         const row = sheet.addRow(
           cols.map((c) => {
-            // [FIX] kode_cabang & nama_cabang itu milik level cabang (cab),
-            // bukan level item — sebelumnya selalu baca dari item sehingga kosong
             if (c.key === "kode_cabang") return cab.kode_cabang;
             if (c.key === "nama_cabang") return cab.nama_cabang;
 
@@ -825,7 +807,7 @@ const exportAllStores = async () => {
     }
 
     sheet.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
-    sheet.autoFilter = { from: "A1", to: `I1` }; // [FIX] sebelumnya "H1", padahal kolomnya sampai I (9 kolom: A-I)
+    sheet.autoFilter = { from: "A1", to: "I1" };
 
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], {
@@ -847,44 +829,42 @@ const exportAllStores = async () => {
   }
 };
 
+// Flag agar onMounted tidak memicu double-fetch lewat watch(selectedCabang)
+const isInitialized = ref(false);
+
 onMounted(async () => {
   await fetchCabangList();
-  await fetchConfig();
-  await fetchPeriodeOptions();
-  fetchPreviewData();
+  await Promise.all([fetchConfig(), fetchPeriodeOptions(), fetchPreviewData()]);
+  isInitialized.value = true;
 });
 
-// Tambah fungsi reset search
 const clearSearch = () => {
-  clearTimeout(searchTimeout); // ← cancel dulu
+  clearTimeout(searchTimeout);
   searchInput.value = "";
-  debouncedSearch.value = ""; // ← langsung reset
+  debouncedSearch.value = "";
 };
 
-watch(filterGrp, () => {
-  clearSearch();
+watch([filterGrp, filterSize, filterSalesKtg, filterStatus], () => {
   page.value = 1;
 });
 
-// Pisahkan watcher selectedCabang agar tidak bentrok dengan fetchConfig
 watch(selectedCabang, async () => {
+  if (!isInitialized.value) return;
   clearSearch();
+  filterStatus.value = "Semua";
   page.value = 1;
   await fetchConfig();
   fetchPreviewData();
 });
 
 watch(selectedPeriode, () => {
+  if (!isInitialized.value) return;
+  filterStatus.value = "Semua";
   page.value = 1;
   fetchPreviewData();
 });
 
-watch(anomaliFilter, () => {
-  page.value = 1;
-});
-
 watch([page, itemsPerPage], () => {
-  // Gulirkan tabel kembali ke paling atas secara halus setiap kali halaman/jumlah baris diganti
   if (tableContainerRef.value) {
     tableContainerRef.value.scrollTop = 0;
   }
@@ -895,58 +875,57 @@ watch([page, itemsPerPage], () => {
   <PageLayout title="Panel Setting Buffer" icon="mdi-database-sync-outline" desktop-mode>
     <template #header-actions>
       <v-btn
-        color="blue-grey-darken-2"
-        prepend-icon="mdi-information-outline"
+        color="grey-darken-3"
+        prepend-icon="mdi-book-open-variant"
         size="small"
-        class="font-11 mr-2"
         variant="tonal"
+        class="text-none font-weight-bold"
         @click="isInfoOpen = true"
       >
         Panduan Buffer
       </v-btn>
+
       <v-btn
-        color="teal-darken-1"
+        color="red-darken-2"
         prepend-icon="mdi-weather-sunset-up"
         size="small"
         variant="tonal"
+        class="text-none font-weight-bold"
         @click="openSesionalDialog"
       >
         Setting Sesional
       </v-btn>
 
       <v-btn
-        color="teal"
+        color="green-darken-3"
         prepend-icon="mdi-file-excel"
         size="small"
         variant="tonal"
+        class="text-none font-weight-bold"
         :loading="isExporting"
         @click="exportBuffer"
       >
         Export
       </v-btn>
+
       <v-btn
-        color="deep-purple"
+        color="deep-orange-darken-3"
         prepend-icon="mdi-database-export"
         size="small"
         variant="tonal"
+        class="text-none font-weight-bold"
         :loading="isExportingAll"
         @click="exportAllStores"
       >
         Export Semua Toko
       </v-btn>
-      <!-- <v-btn
-        color="orange-darken-3"
-        prepend-icon="mdi-tune-vertical"
-        size="small"
-        variant="tonal"
-        @click="isSettingOpen = true"
-      >
-        Atur Parameter (Resep)
-      </v-btn> -->
+
       <v-btn
-        color="primary"
+        color="red-darken-3"
         prepend-icon="mdi-content-save-check"
         size="small"
+        variant="flat"
+        class="text-none font-weight-bold px-3 kaosan-primary-btn"
         :loading="isSaving"
         :disabled="isVirtualCabang || isHistoricalMode"
         @click="saveFinalBuffer"
@@ -955,59 +934,68 @@ watch([page, itemsPerPage], () => {
       </v-btn>
     </template>
 
-    <div class="browse-content">
+    <div class="browse-content kaosan-theme">
+      <!-- Filter Bar Utama -->
       <div class="filter-section buffer-filter-section">
-        <span class="filter-label">Cabang:</span>
-        <v-select
-          v-model="selectedCabang"
-          :items="cabangList"
-          item-title="nama"
-          item-value="kode"
-          density="compact"
-          hide-details
-          variant="outlined"
-          style="max-width: 150px"
-          class="cabang-select"
-        />
+        <div class="d-flex align-center ga-1 flex-shrink-0">
+          <v-icon size="15" color="red-darken-3">mdi-store-marker</v-icon>
+          <span class="filter-label">Cabang:</span>
+          <v-select
+            v-model="selectedCabang"
+            :items="cabangList"
+            item-title="nama"
+            item-value="kode"
+            density="compact"
+            hide-details
+            variant="outlined"
+            color="red-darken-3"
+            class="cabang-select"
+          />
+        </div>
 
         <v-select
           v-model="selectedPeriode"
           :items="[
             { title: '🔴 Live (Saat Ini)', value: null },
-            ...periodeOptions.map((p) => ({ title: p, value: p })),
+            ...periodeOptions.map((p) => ({ title: `📅 ${p}`, value: p })),
           ]"
           item-title="title"
           item-value="value"
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 170px"
-          label="Periode"
+          color="red-darken-3"
+          style="width: 155px; flex-shrink: 0"
         />
-        <v-chip
-          v-if="selectedPeriode"
-          size="x-small"
-          color="orange"
-          variant="tonal"
-          class="font-weight-bold"
-        >
-          Mode Histori — data beku, tidak bisa diedit/disimpan
-        </v-chip>
 
         <v-text-field
           v-model="searchInput"
           prepend-inner-icon="mdi-magnify"
-          placeholder="Cari SKU / Nama Barang..."
+          placeholder="Cari Kode / Nama Barang..."
           density="compact"
           variant="outlined"
+          color="red-darken-3"
           hide-details
+          clearable
           class="search-field"
+          @click:clear="clearSearch"
+        />
+
+        <v-select
+          v-model="filterSize"
+          :items="['Semua', 'S', 'M', 'L', 'XL', '2XL', '3XL']"
+          density="compact"
+          hide-details
+          variant="outlined"
+          color="red-darken-3"
+          prefix="Size:"
+          style="width: 115px; flex-shrink: 0"
         />
 
         <v-select
           v-model="filterGrp"
           :items="[
-            { title: 'Semua Kategori', value: 'Semua' },
+            { title: 'Semua Grup', value: 'Semua' },
             { title: 'Reguler', value: 'reg' },
             { title: 'Sesional', value: 'sea' },
             { title: 'Pesanan', value: 'ord' },
@@ -1017,14 +1005,15 @@ watch([page, itemsPerPage], () => {
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 150px"
+          color="red-darken-3"
           class="kategori-select"
         />
 
         <v-select
+          v-if="selectedCabang !== 'KDC'"
           v-model="filterSalesKtg"
           :items="[
-            { title: 'Semua Kategori Sales', value: 'Semua' },
+            { title: 'Semua Sales', value: 'Semua' },
             { title: '🔴 Small', value: 'small' },
             { title: '🟡 Medium', value: 'medium' },
             { title: '🟢 Large', value: 'large' },
@@ -1036,55 +1025,132 @@ watch([page, itemsPerPage], () => {
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 190px"
+          color="red-darken-3"
+          style="width: 145px; flex-shrink: 0"
         />
 
-        <v-select
-          v-model="anomaliFilter"
-          :items="anomaliOptions"
-          item-title="title"
-          item-value="value"
-          density="compact"
-          variant="outlined"
-          hide-details
-          prepend-inner-icon="mdi-alert-circle-outline"
-          label="Filter Anomali"
-          bg-color="surface"
-          style="min-width: 200px"
-          clearable
-        />
-
-        <v-chip
-          v-if="anomaliFilter !== null"
+        <v-btn
+          v-if="hasActiveFilter"
           size="x-small"
-          color="warning"
-          variant="flat"
-          class="font-weight-bold"
-          prepend-icon="mdi-alert-circle"
-          style="white-space: nowrap; flex-shrink: 0"
+          color="red-darken-3"
+          variant="tonal"
+          prepend-icon="mdi-filter-off"
+          class="text-none font-weight-bold flex-shrink-0"
+          style="height: 30px"
+          @click="resetAllFilters"
         >
-          {{ filteredData.length }} item (anomali ≥{{ anomaliFilter }}x dikecualikan)
-        </v-chip>
+          Reset
+        </v-btn>
 
         <v-spacer />
-        <v-chip color="blue-darken-2" size="small" variant="flat" class="font-weight-bold">
-          Total: {{ filteredData.length }} SKU
+
+        <v-chip
+          color="red-darken-3"
+          size="small"
+          variant="flat"
+          class="font-weight-bold flex-shrink-0"
+        >
+          {{ filteredData.length.toLocaleString("id-ID") }} SKU
         </v-chip>
       </div>
 
+      <!-- Banner Peringatan Kontekstual (Histori / KPR / Simulasi Toko Baru) -->
+      <div v-if="modeBannerMessage" class="kaosan-mode-banner">
+        <v-icon size="15" color="red-darken-3">mdi-information-outline</v-icon>
+        <span>{{ modeBannerMessage }}</span>
+      </div>
+
+      <!-- Strip Ringkasan Status Stok Interaktif -->
+      <div v-if="!isHistoricalMode && !isVirtualCabang" class="status-kpi-strip">
+        <button
+          type="button"
+          class="kpi-pill"
+          :class="{ active: filterStatus === 'Semua' }"
+          @click="filterStatus = 'Semua'"
+        >
+          <span class="kpi-dot bg-grey-darken-2"></span>
+          <span>Semua</span>
+          <strong>{{ baseFilteredData.length }}</strong>
+        </button>
+
+        <button
+          type="button"
+          class="kpi-pill kpi-restock"
+          :class="{ active: filterStatus === 'RESTOCK!' }"
+          @click="filterStatus = filterStatus === 'RESTOCK!' ? 'Semua' : 'RESTOCK!'"
+        >
+          <span class="kpi-dot bg-red-darken-2"></span>
+          <span>Restock!</span>
+          <strong>{{ statusCounts["RESTOCK!"] }}</strong>
+        </button>
+
+        <button
+          type="button"
+          class="kpi-pill kpi-kurang"
+          :class="{ active: filterStatus === 'KURANG' }"
+          @click="filterStatus = filterStatus === 'KURANG' ? 'Semua' : 'KURANG'"
+        >
+          <span class="kpi-dot bg-amber-darken-3"></span>
+          <span>Kurang</span>
+          <strong>{{ statusCounts["KURANG"] }}</strong>
+        </button>
+
+        <button
+          type="button"
+          class="kpi-pill kpi-overstock"
+          :class="{ active: filterStatus === 'OVERSTOCK' }"
+          @click="filterStatus = filterStatus === 'OVERSTOCK' ? 'Semua' : 'OVERSTOCK'"
+        >
+          <span class="kpi-dot bg-orange-darken-3"></span>
+          <span>Overstock</span>
+          <strong>{{ statusCounts["OVERSTOCK"] }}</strong>
+        </button>
+
+        <button
+          type="button"
+          class="kpi-pill kpi-ok"
+          :class="{ active: filterStatus === 'OK' }"
+          @click="filterStatus = filterStatus === 'OK' ? 'Semua' : 'OK'"
+        >
+          <span class="kpi-dot bg-green-darken-2"></span>
+          <span>Aman (OK)</span>
+          <strong>{{ statusCounts["OK"] }}</strong>
+        </button>
+
+        <v-spacer />
+
+        <div class="d-none d-md-flex align-center ga-3 text-caption text-medium-emphasis">
+          <span>
+            Total MIN:
+            <strong class="text-red-darken-3">{{ totals.min.toLocaleString("id-ID") }}</strong>
+          </span>
+          <span>•</span>
+          <span>
+            Total MAX:
+            <strong class="text-green-darken-3">{{ totals.max.toLocaleString("id-ID") }}</strong>
+          </span>
+          <span>•</span>
+          <span>
+            Stok Aktual:
+            <strong class="text-grey-darken-4">{{ totals.real.toLocaleString("id-ID") }}</strong>
+          </span>
+        </div>
+      </div>
+
+      <!-- Tabel Utama -->
       <div class="table-container">
         <div class="table-scroll-area" ref="tableContainerRef">
           <AppDataTable
-            :key="`table-${page}-${itemsPerPage}-${selectedCabang}-${filterGrp}-${debouncedSearch}`"
+            :key="`table-${page}-${itemsPerPage}-${selectedCabang}-${filterGrp}-${filterStatus}-${debouncedSearch}`"
             v-model="selected"
             :headers="headers"
             :items="paginatedData"
             :loading="isLoading"
             :item-value="(item: BufferItem) => `${item.kode}||${item.ukuran}`"
             density="compact"
-            class="desktop-table header-browse-blue"
+            class="desktop-table kaosan-red-table"
             fixed-header
-            :items-per-page="paginatedData.length"
+            :items-per-page="Math.max(paginatedData.length, 1)"
             hide-default-footer
           >
             <template #headers="{ columns, isSorted, getSortIcon, toggleSort }">
@@ -1119,16 +1185,51 @@ watch([page, itemsPerPage], () => {
               </tr>
             </template>
 
+            <template #no-data>
+              <div class="d-flex flex-column align-center justify-center py-10 text-center">
+                <v-icon size="40" color="red-lighten-2" class="mb-2">
+                  mdi-package-variant-closed-remove
+                </v-icon>
+                <div class="text-subtitle-2 font-weight-bold text-grey-darken-3">
+                  Tidak ada SKU yang sesuai dengan filter
+                </div>
+                <div class="text-caption text-medium-emphasis mb-3">
+                  Coba ubah kata kunci pencarian atau reset filter yang aktif.
+                </div>
+                <v-btn
+                  v-if="hasActiveFilter"
+                  size="small"
+                  color="red-darken-3"
+                  variant="tonal"
+                  prepend-icon="mdi-filter-off"
+                  class="text-none font-weight-bold"
+                  @click="resetAllFilters"
+                >
+                  Reset Semua Filter
+                </v-btn>
+              </div>
+            </template>
+
+            <template #[`item.kode`]="{ item }">
+              <span class="font-weight-bold text-grey-darken-4" style="font-family: monospace">
+                {{ item.kode }}
+              </span>
+            </template>
+
+            <template #[`item.ukuran`]="{ item }">
+              <span class="size-badge">{{ item.ukuran }}</span>
+            </template>
+
             <template #[`item.kategori`]="{ item }">
               <v-chip
                 size="x-small"
-                variant="flat"
+                variant="tonal"
                 :color="
                   item.kategori === 'reg'
-                    ? 'success'
+                    ? 'red-darken-3'
                     : item.kategori === 'sea'
-                    ? 'warning'
-                    : 'primary'
+                    ? 'amber-darken-4'
+                    : 'blue-grey-darken-2'
                 "
                 class="font-weight-bold"
               >
@@ -1144,118 +1245,64 @@ watch([page, itemsPerPage], () => {
               </v-chip>
             </template>
 
-            <template #[`item.aktual_terkini`]="{ item }">
-              <span class="text-blue-darken-3 font-weight-bold">
-                {{ item.aktual_terkini }}
+            <template #[`item.avg_per_bulan`]="{ item }">
+              <span class="font-weight-medium text-grey-darken-3">
+                {{ item.avg_per_bulan !== null ? Number(item.avg_per_bulan).toFixed(1) : "—" }}
               </span>
-            </template>
-
-            <template #[`item.avg_a`]="{ item }">
-              <div class="d-flex align-center justify-end gap-1">
-                <span class="text-indigo-darken-1 font-weight-bold">
-                  {{ Number(item.avg_a || 0).toFixed(1) }}
-                </span>
-                <span style="font-size: 8px" class="text-medium-emphasis">/hr</span>
-              </div>
-            </template>
-
-            <template #[`item.avg_b`]="{ item }">
-              <div class="d-flex align-center justify-end gap-1">
-                <span class="text-indigo-darken-1 font-weight-bold">
-                  {{ Number(item.avg_b || 0).toFixed(1) }}
-                </span>
-                <span style="font-size: 8px" class="text-medium-emphasis">/hr</span>
-              </div>
-            </template>
-
-            <template #[`item.aktual_lalu`]="{ item }">
-              <span class="text-deep-purple-darken-2 font-weight-bold">
-                {{ item.aktual_lalu }}
-              </span>
-            </template>
-
-            <template #[`item.selisih`]="{ item }">
-              <div class="d-flex flex-column align-end">
-                <span
-                  class="font-weight-bold"
-                  :class="item.selisih >= settings.threshold ? 'text-error' : 'text-success'"
-                >
-                  {{ item.selisih }}%
-                </span>
-                <span style="font-size: 8px" class="text-medium-emphasis">{{ item.method }}</span>
-              </div>
-            </template>
-
-            <template #[`item.avgF`]="{ item }">
-              <div
-                class="bg-amber-lighten-5 text-amber-darken-4 font-weight-black pa-1 rounded text-center"
-              >
-                {{ item.avgF }}
-              </div>
-            </template>
-
-            <template #[`item.demand`]="{ item }">
-              <span class="text-purple-darken-2 font-weight-bold">{{ item.demand }}</span>
-            </template>
-
-            <template #[`item.buffer`]="{ item }">
-              <span class="text-purple-darken-2 font-weight-bold">{{ item.buffer }}</span>
-            </template>
-
-            <template #[`item.allowance`]="{ item }">
-              <span class="text-purple-darken-2 font-weight-bold">{{ item.allowance }}</span>
             </template>
 
             <template #[`item.min`]="{ item }">
               <div
-                class="font-weight-black pa-1 rounded text-center"
+                class="font-weight-black py-1 px-2 rounded text-end"
                 :class="
                   item.is_pareto
                     ? 'bg-purple-lighten-5 text-purple-darken-3'
-                    : 'bg-red-lighten-5 text-error'
+                    : 'bg-red-lighten-5 text-red-darken-3'
                 "
               >
-                {{ item.min }}
+                {{ Number(item.min).toLocaleString("id-ID") }}
               </div>
             </template>
 
             <template #[`item.max`]="{ item }">
               <div
-                class="bg-green-lighten-5 text-success font-weight-black pa-1 rounded text-center"
+                class="bg-green-lighten-5 text-green-darken-3 font-weight-black py-1 px-2 rounded text-end"
               >
-                {{ item.max }}
+                {{ Number(item.max).toLocaleString("id-ID") }}
               </div>
             </template>
 
             <template #[`item.rop`]="{ item }">
               <div
-                class="bg-orange-lighten-5 text-orange-darken-4 font-weight-black pa-1 rounded text-center"
+                class="bg-orange-lighten-5 text-orange-darken-4 font-weight-black py-1 px-2 rounded text-end"
               >
-                {{ item.rop }}
+                {{ Number(item.rop).toLocaleString("id-ID") }}
               </div>
             </template>
 
             <template #[`item.sales_kategori`]="{ item }">
               <template v-if="item.is_pareto">
-                <span style="font-size: 10px; font-weight: 700" class="text-purple"> AVG+20% </span>
+                <span style="font-size: 10px; font-weight: 800" class="text-purple-darken-2">
+                  AVG+20%
+                </span>
               </template>
               <v-chip
                 v-else-if="item.sales_kategori"
                 size="x-small"
                 variant="flat"
-                class="font-weight-bold"
+                class="font-weight-bold text-uppercase"
                 :color="
                   item.sales_kategori === 'xlarge'
                     ? 'green-darken-3'
                     : item.sales_kategori === 'large'
-                    ? 'light-green'
+                    ? 'light-green-lighten-1'
                     : item.sales_kategori === 'medium'
-                    ? 'yellow-darken-2'
+                    ? 'amber-lighten-2'
                     : 'red-darken-1'
                 "
                 :style="
                   item.sales_kategori === 'medium'
-                    ? 'color: #333 !important'
+                    ? 'color: #4e342e !important'
                     : item.sales_kategori === 'large'
                     ? 'color: #1b5e20 !important'
                     : ''
@@ -1274,12 +1321,12 @@ watch([page, itemsPerPage], () => {
                 class="font-weight-bold"
                 :color="
                   item.pareto_group === 'pendek'
-                    ? 'purple'
+                    ? 'purple-darken-1'
                     : item.pareto_group === 'panjang'
-                    ? 'deep-purple'
+                    ? 'deep-purple-darken-1'
                     : item.pareto_group === 'polo'
-                    ? 'indigo'
-                    : 'purple'
+                    ? 'indigo-darken-1'
+                    : 'purple-darken-2'
                 "
               >
                 {{
@@ -1300,14 +1347,14 @@ watch([page, itemsPerPage], () => {
                 style="font-size: 10px"
                 :class="
                   item.data_source === 'pareto'
-                    ? 'text-purple font-weight-bold'
+                    ? 'text-purple-darken-2 font-weight-bold'
                     : item.data_source === 'pareto_small'
                     ? 'text-purple'
                     : item.data_source === 'toko_baru'
-                    ? 'text-grey'
+                    ? 'text-grey-darken-1'
                     : item.data_source === 'fallback_5bln'
-                    ? 'text-orange'
-                    : 'text-success'
+                    ? 'text-orange-darken-3 font-weight-medium'
+                    : 'text-green-darken-2 font-weight-medium'
                 "
               >
                 {{
@@ -1319,67 +1366,63 @@ watch([page, itemsPerPage], () => {
                     ? "Toko Baru"
                     : item.data_source === "fallback_5bln"
                     ? "5Bln Terakhir"
+                    : item.data_source === "histori"
+                    ? "Arsip Histori"
                     : "Thn Lalu"
                 }}
               </span>
             </template>
 
             <template #[`item.real_stok`]="{ item }">
-              <div class="d-flex flex-column align-end">
-                <span class="font-weight-bold">{{ item.real_stok }}</span>
+              <div v-if="item.real_stok !== null" class="d-flex flex-column align-end">
+                <span class="font-weight-bold text-grey-darken-4">
+                  {{ Number(item.real_stok).toLocaleString("id-ID") }}
+                </span>
                 <span
                   v-if="item.real_stok > item.max && selectedCabang === 'KDC'"
-                  style="
-                    font-size: 8px;
-                    font-weight: 700;
-                    cursor: pointer;
-                    text-decoration: underline;
-                  "
-                  class="text-orange-darken-3"
+                  class="status-tag status-overstock clickable-link"
+                  title="Klik untuk melihat sebaran stok di seluruh cabang"
                   @click="openStokCabang(item)"
-                  >OVERSTOCK ↗</span
                 >
-                <span
-                  v-else-if="item.real_stok > item.max"
-                  style="font-size: 8px; font-weight: 700"
-                  class="text-orange-darken-3"
-                  >OVERSTOCK</span
-                >
+                  OVERSTOCK ↗
+                </span>
+                <span v-else-if="item.real_stok > item.max" class="status-tag status-overstock">
+                  OVERSTOCK
+                </span>
                 <span
                   v-else-if="item.rop !== undefined && item.real_stok <= item.rop"
-                  style="font-size: 8px; font-weight: 700"
-                  class="text-error"
-                  >RESTOCK!</span
+                  class="status-tag status-restock"
                 >
-                <span
-                  v-else-if="item.real_stok < item.min"
-                  style="font-size: 8px; font-weight: 700"
-                  class="text-yellow-darken-3"
-                  >KURANG</span
-                >
-                <span v-else style="font-size: 8px; font-weight: 700" class="text-success">OK</span>
+                  RESTOCK!
+                </span>
+                <span v-else-if="item.real_stok < item.min" class="status-tag status-kurang">
+                  KURANG
+                </span>
+                <span v-else class="status-tag status-ok">OK</span>
               </div>
+              <span v-else class="text-medium-emphasis">—</span>
             </template>
 
             <template #[`item.spk_beredar`]="{ item }">
               <span
-                v-if="item.spk_beredar > 0"
-                class="font-weight-bold text-teal-darken-3"
-                style="cursor: pointer; text-decoration: underline"
+                v-if="(item.spk_beredar || 0) > 0"
+                class="font-weight-bold text-red-darken-3 clickable-link"
+                title="Klik untuk melihat daftar nomor SPK yang sedang berjalan"
                 @click="openDetailSpk(item)"
               >
-                {{ item.spk_beredar }}
+                {{ Number(item.spk_beredar).toLocaleString("id-ID") }} ↗
               </span>
-
-              <span v-else class="text-medium-emphasis"> 0 </span>
+              <span v-else class="text-medium-emphasis">0</span>
             </template>
 
             <template #[`body.append`]>
               <tr class="qty-footer-row" v-if="!isLoading && filteredData.length > 0">
-                <td colspan="4" class="text-end font-weight-bold" style="color: #0d47a1">TOTAL:</td>
+                <td colspan="4" class="text-end font-weight-bold text-red-darken-4">
+                  GRAND TOTAL ({{ filteredData.length.toLocaleString("id-ID") }} SKU):
+                </td>
 
                 <template v-if="selectedCabang !== 'KDC'">
-                  <td class="text-end font-weight-bold text-blue-darken-3">
+                  <td class="text-end font-weight-bold text-grey-darken-4">
                     {{ Number(totals.avg).toFixed(1) }}
                   </td>
                   <td></td>
@@ -1387,62 +1430,63 @@ watch([page, itemsPerPage], () => {
                   <td></td>
                 </template>
 
-                <td class="text-end font-weight-bold text-error">{{ totals.min }}</td>
-                <td class="text-end font-weight-bold text-success">{{ totals.max }}</td>
+                <td class="text-end font-weight-black text-red-darken-3">
+                  {{ totals.min.toLocaleString("id-ID") }}
+                </td>
+                <td class="text-end font-weight-black text-green-darken-3">
+                  {{ totals.max.toLocaleString("id-ID") }}
+                </td>
 
                 <td
                   v-if="selectedCabang !== 'KDC'"
-                  class="text-end font-weight-bold text-orange-darken-4"
+                  class="text-end font-weight-black text-orange-darken-4"
                 >
-                  {{ totals.rop }}
+                  {{ totals.rop.toLocaleString("id-ID") }}
                 </td>
 
-                <td class="text-end font-weight-bold" style="color: #37474f">{{ totals.real }}</td>
+                <td class="text-end font-weight-black text-grey-darken-4">
+                  {{ totals.real.toLocaleString("id-ID") }}
+                </td>
 
                 <td
                   v-if="selectedCabang === 'KDC'"
-                  class="text-end font-weight-bold text-teal-darken-3"
+                  class="text-end font-weight-black text-red-darken-3"
                 >
-                  {{ totals.spk }}
+                  {{ totals.spk.toLocaleString("id-ID") }}
                 </td>
               </tr>
             </template>
           </AppDataTable>
         </div>
 
-        <!-- Pagination manual di luar tabel, sticky di bawah -->
+        <!-- Pagination manual sticky di bawah -->
         <div class="table-pagination">
           <span class="pg-info">
-            Menampilkan {{ (page - 1) * itemsPerPage + 1 }}–{{
-              Math.min(page * itemsPerPage, filteredData.length)
-            }}
-            dari <strong>{{ filteredData.length }}</strong> SKU
+            <template v-if="filteredData.length > 0">
+              Menampilkan {{ ((page - 1) * itemsPerPage + 1).toLocaleString("id-ID") }}–{{
+                Math.min(page * itemsPerPage, filteredData.length).toLocaleString("id-ID")
+              }}
+              dari <strong>{{ filteredData.length.toLocaleString("id-ID") }}</strong> SKU
+            </template>
+            <template v-else>Menampilkan 0 SKU</template>
           </span>
+
           <div class="pg-buttons">
             <button class="pg-btn" :disabled="page === 1" @click="page = 1">
-              <v-icon size="13">mdi-page-first</v-icon>
+              <v-icon size="14">mdi-page-first</v-icon>
             </button>
             <button class="pg-btn" :disabled="page === 1" @click="page--">
-              <v-icon size="13">mdi-chevron-left</v-icon>
+              <v-icon size="14">mdi-chevron-left</v-icon>
             </button>
-            <span class="pg-current"
-              >Hal. {{ page }} / {{ Math.ceil(filteredData.length / itemsPerPage) }}</span
-            >
-            <button
-              class="pg-btn"
-              :disabled="page >= Math.ceil(filteredData.length / itemsPerPage)"
-              @click="page++"
-            >
-              <v-icon size="13">mdi-chevron-right</v-icon>
+            <span class="pg-current">Hal. {{ page }} / {{ totalPages }}</span>
+            <button class="pg-btn" :disabled="page >= totalPages" @click="page++">
+              <v-icon size="14">mdi-chevron-right</v-icon>
             </button>
-            <button
-              class="pg-btn"
-              :disabled="page >= Math.ceil(filteredData.length / itemsPerPage)"
-              @click="page = Math.ceil(filteredData.length / itemsPerPage)"
-            >
-              <v-icon size="13">mdi-page-last</v-icon>
+            <button class="pg-btn" :disabled="page >= totalPages" @click="page = totalPages">
+              <v-icon size="14">mdi-page-last</v-icon>
             </button>
           </div>
+
           <div class="pg-perpage">
             <span class="filter-label">Tampilkan</span>
             <select class="pg-select" v-model.number="itemsPerPage" @change="page = 1">
@@ -1456,13 +1500,16 @@ watch([page, itemsPerPage], () => {
       </div>
     </div>
 
+    <!-- DIALOG PANDUAN BUFFER -->
     <v-dialog v-model="isInfoOpen" max-width="680px" scrollable>
       <v-card class="rounded-lg">
-        <div
-          class="d-flex align-center justify-space-between px-3 py-2"
-          style="background: #455a64; color: white; flex-shrink: 0"
-        >
-          <span class="text-caption font-weight-bold"> PANDUAN SISTEM KALKULASI BUFFER STOK </span>
+        <div class="kaosan-dialog-header">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="16" color="white">mdi-book-open-variant</v-icon>
+            <span class="text-caption font-weight-bold tracking-wide">
+              PANDUAN SISTEM KALKULASI BUFFER STOK KAOSAN
+            </span>
+          </div>
           <v-btn
             icon="mdi-close"
             variant="text"
@@ -1472,19 +1519,20 @@ watch([page, itemsPerPage], () => {
           />
         </div>
 
-        <v-card-text class="pa-4" style="font-size: 11px; line-height: 1.9">
-          <div class="section-title text-blue-darken-3">1. PERIODE REFERENSI PENJUALAN</div>
+        <v-card-text class="pa-4" style="font-size: 11px; line-height: 1.85">
+          <div class="section-title text-red-darken-3">1. PERIODE REFERENSI PENJUALAN</div>
           <div class="section-body">
             Sistem mengambil data penjualan
             <strong>5 bulan mulai dari bulan berjalan di tahun lalu</strong>. Contoh: jika sekarang
             <strong>Mei 2026</strong>, maka data yang diambil adalah
             <strong>Mei – September 2025</strong>.
             <div class="info-box mt-2">
-              Periode ini otomatis bergeser setiap bulan mengikuti kalender berjalan.
+              <v-icon size="14" color="red-darken-3">mdi-calendar-sync</v-icon>
+              <span>Periode ini otomatis bergeser setiap bulan mengikuti kalender berjalan.</span>
             </div>
           </div>
 
-          <div class="section-title text-teal-darken-2 mt-3">2. KONDISI TOKO &amp; SUMBER DATA</div>
+          <div class="section-title text-red-darken-3 mt-3">2. KONDISI TOKO &amp; SUMBER DATA</div>
           <div class="section-body">
             <table class="info-table">
               <thead>
@@ -1514,7 +1562,7 @@ watch([page, itemsPerPage], () => {
             </table>
           </div>
 
-          <div class="section-title text-orange-darken-3 mt-3">
+          <div class="section-title text-red-darken-3 mt-3">
             3. KATEGORI PENJUALAN → BUFFER STOK
           </div>
           <div class="section-body">
@@ -1577,8 +1625,11 @@ watch([page, itemsPerPage], () => {
               </tbody>
             </table>
             <div class="info-box mt-2">
-              <strong>MIN</strong> = Buffer &nbsp;|&nbsp; <strong>MAX</strong> = Buffer × 2
-              &nbsp;|&nbsp; <strong>ROP</strong> = Buffer × 0.7 (titik alarm restock)
+              <v-icon size="14" color="red-darken-3">mdi-calculator</v-icon>
+              <span>
+                <strong>MIN</strong> = Buffer &nbsp;|&nbsp; <strong>MAX</strong> = Buffer × 2
+                &nbsp;|&nbsp; <strong>ROP</strong> = Buffer × 0.7 (titik alarm restock)
+              </span>
             </div>
           </div>
 
@@ -1586,8 +1637,8 @@ watch([page, itemsPerPage], () => {
             4. BARANG PARETO (PERHITUNGAN KHUSUS)
           </div>
           <div class="section-body">
-            Barang pareto ditentukan dari <strong>top penjualan per jenis</strong>
-            berdasarkan periode musiman tahun lalu:
+            Barang pareto ditentukan dari <strong>top penjualan per jenis</strong> berdasarkan
+            periode musiman tahun lalu:
             <table class="info-table mt-2">
               <thead>
                 <tr>
@@ -1626,10 +1677,12 @@ watch([page, itemsPerPage], () => {
               class="info-box mt-2"
               style="border-color: #ce93d8; background: #fce4ec; color: #6a1b9a"
             >
-              <strong>Pengecualian:</strong> Ukuran dengan avg/bulan &lt; 10 tetap menggunakan
-              buffer tabel kategori <span class="label-red">Small</span>, meskipun kode barangnya
-              masuk daftar pareto. Label sumber data akan tampil sebagai
-              <span class="label-purple" style="font-size: 10px">Pareto→Small</span>.
+              <span>
+                <strong>Pengecualian:</strong> Ukuran dengan avg/bulan &lt; 10 tetap menggunakan
+                buffer tabel kategori <span class="label-red">Small</span>, meskipun kode barangnya
+                masuk daftar pareto. Label sumber data akan tampil sebagai
+                <span class="label-purple" style="font-size: 10px">Pareto→Small</span>.
+              </span>
             </div>
           </div>
 
@@ -1658,10 +1711,10 @@ watch([page, itemsPerPage], () => {
           </div>
         </v-card-text>
 
-        <v-card-actions class="pa-3 border-t">
+        <v-card-actions class="pa-3 border-t bg-grey-lighten-5">
           <v-spacer />
           <v-btn
-            color="blue-grey-darken-3"
+            color="red-darken-3"
             variant="flat"
             class="text-none font-weight-bold px-4"
             size="small"
@@ -1673,13 +1726,14 @@ watch([page, itemsPerPage], () => {
       </v-card>
     </v-dialog>
 
+    <!-- DIALOG PARAMETER -->
     <v-dialog v-model="isSettingOpen" max-width="850px" persistent scrollable>
       <v-card class="rounded-lg">
-        <v-toolbar color="orange-darken-3" density="compact">
+        <v-toolbar color="red-darken-3" density="compact">
           <v-icon start class="ml-4">mdi-tune-vertical</v-icon>
-          <v-toolbar-title class="text-subtitle-2 font-weight-bold"
-            >PARAMETER BUFFER — {{ selectedCabang }}</v-toolbar-title
-          >
+          <v-toolbar-title class="text-subtitle-2 font-weight-bold">
+            PARAMETER BUFFER — {{ selectedCabang }}
+          </v-toolbar-title>
           <v-spacer />
           <v-btn icon="mdi-close" variant="text" @click="isSettingOpen = false" />
         </v-toolbar>
@@ -1688,13 +1742,14 @@ watch([page, itemsPerPage], () => {
           <v-row dense>
             <v-col cols="12" md="6">
               <v-card class="elevation-0 border h-100 pa-3">
-                <div class="box-label text-blue-darken-2">① Global — Lead Time (Hari Toko)</div>
+                <div class="box-label text-red-darken-3">① Global — Lead Time (Hari Toko)</div>
                 <div class="d-flex align-center ga-3 mt-3">
                   <v-text-field
                     v-model.number="settings.leadTime"
                     type="number"
                     density="compact"
                     variant="outlined"
+                    color="red-darken-3"
                     hide-details
                     suffix="Hari"
                     style="max-width: 120px"
@@ -1703,14 +1758,14 @@ watch([page, itemsPerPage], () => {
                     v-model="settings.leadTime"
                     :min="1"
                     :max="60"
-                    color="blue"
+                    color="red-darken-3"
                     hide-details
                     class="flex-grow-1"
                   />
                 </div>
                 <div class="text-caption text-medium-emphasis mt-2">
-                  <v-icon size="small" color="info">mdi-information</v-icon> Target hari agar toko
-                  tidak kehabisan barang.
+                  <v-icon size="small" color="red-darken-2">mdi-information</v-icon> Target hari
+                  agar toko tidak kehabisan barang.
                 </div>
               </v-card>
             </v-col>
@@ -1721,29 +1776,31 @@ watch([page, itemsPerPage], () => {
                   <span
                     class="font-weight-bold text-medium-emphasis"
                     style="width: 110px; font-size: 11px"
-                    >Ambang Selisih:</span
                   >
+                    Ambang Selisih:
+                  </span>
                   <v-text-field
                     v-model.number="settings.threshold"
                     type="number"
                     density="compact"
                     variant="outlined"
+                    color="red-darken-3"
                     hide-details
                     suffix="%"
                   />
                 </div>
                 <div class="d-flex justify-space-between text-caption font-weight-bold px-1">
-                  <span class="text-blue">Terkini: {{ settings.weightTerkini }}%</span>
-                  <span class="text-deep-purple"
-                    >Thn Lalu: {{ 100 - settings.weightTerkini }}%</span
-                  >
+                  <span class="text-red-darken-3">Terkini: {{ settings.weightTerkini }}%</span>
+                  <span class="text-deep-purple">
+                    Thn Lalu: {{ 100 - settings.weightTerkini }}%
+                  </span>
                 </div>
                 <v-slider
                   v-model="settings.weightTerkini"
                   :min="50"
                   :max="90"
                   step="5"
-                  color="amber-darken-3"
+                  color="red-darken-3"
                   hide-details
                   class="mt-n2"
                 />
@@ -1758,9 +1815,9 @@ watch([page, itemsPerPage], () => {
                   <v-col
                     cols="4"
                     v-for="grp in [
-                      { k: 'Reguler', s: 'sfReg', a: 'alReg', c: 'blue' },
-                      { k: 'Seasonal', s: 'sfSea', a: 'alSea', c: 'teal' },
-                      { k: 'Pesanan', s: 'sfOrd', a: 'alOrd', c: 'orange' },
+                      { k: 'Reguler', s: 'sfReg', a: 'alReg', c: '#c62828' },
+                      { k: 'Seasonal', s: 'sfSea', a: 'alSea', c: '#ef6c00' },
+                      { k: 'Pesanan', s: 'sfOrd', a: 'alOrd', c: '#455a64' },
                     ]"
                     :key="grp.k"
                   >
@@ -1770,8 +1827,7 @@ watch([page, itemsPerPage], () => {
                     >
                       <div
                         class="font-weight-bold mb-1"
-                        :class="`text-${grp.c}`"
-                        style="font-size: 11px"
+                        :style="`color: ${grp.c}; font-size: 11px`"
                       >
                         {{ grp.k }}
                       </div>
@@ -1803,28 +1859,27 @@ watch([page, itemsPerPage], () => {
 
         <v-card-actions class="pa-4 bg-white border-t">
           <v-spacer />
-          <v-btn variant="text" @click="isSettingOpen = false" class="text-none font-weight-bold"
-            >Batal</v-btn
-          >
+          <v-btn variant="text" @click="isSettingOpen = false" class="text-none font-weight-bold">
+            Batal
+          </v-btn>
           <v-btn
-            color="orange-darken-3"
+            color="red-darken-3"
             variant="flat"
             class="text-none font-weight-bold px-4"
             :loading="isConfigSaving"
             @click="saveBranchConfig"
-            >Simpan Resep Cabang</v-btn
           >
+            Simpan Resep Cabang
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
+    <!-- DIALOG STOK PER CABANG -->
     <v-dialog v-model="isStokCabangDialogVisible" max-width="480px" scrollable>
       <v-card class="rounded-lg overflow-hidden">
-        <div
-          class="d-flex align-center justify-space-between px-3 py-2"
-          style="background: #e65100; color: white; flex-shrink: 0"
-        >
-          <div class="d-flex align-center gap-2">
+        <div class="kaosan-dialog-header">
+          <div class="d-flex align-center ga-2">
             <v-icon size="16" color="white">mdi-store-outline</v-icon>
             <span class="text-caption font-weight-bold">
               Stok per Cabang — {{ selectedItemStokCabang?.kode }} /
@@ -1841,36 +1896,49 @@ watch([page, itemsPerPage], () => {
         </div>
 
         <v-card-text class="pa-0 bg-white" style="overflow-y: auto; max-height: 70vh">
-          <div class="text-caption text-grey-darken-1 px-3 py-2 bg-grey-lighten-4 border-b">
-            {{ selectedItemStokCabang?.nama }} — Size {{ selectedItemStokCabang?.ukuran }}
+          <div
+            class="text-caption font-weight-medium text-grey-darken-2 px-3 py-2 bg-red-lighten-5 border-b"
+          >
+            {{ selectedItemStokCabang?.nama }} — Size
+            <strong>{{ selectedItemStokCabang?.ukuran }}</strong>
           </div>
 
           <div v-if="isLoadingStokCabang" class="text-center pa-6">
-            <v-progress-circular indeterminate color="orange-darken-3" size="32" />
+            <v-progress-circular indeterminate color="red-darken-3" size="32" />
           </div>
 
           <div v-else>
             <div
               v-for="cabang in stokPerCabang.filter((c) => c.stok > 0)"
               :key="cabang.kode_cabang"
-              class="d-flex align-center justify-space-between px-3 py-1 border-b"
-              style="font-size: 11px; min-height: 28px"
-              :style="cabang.stok > 0 ? '' : 'opacity: 0.4'"
+              class="d-flex align-center justify-space-between px-3 py-2 border-b hover-row"
+              style="font-size: 11px"
             >
-              <div class="d-flex align-center gap-2">
-                <v-icon size="12" color="grey-darken-1">mdi-store</v-icon>
-                <span>{{ cabang.nama_cabang }}</span>
+              <div class="d-flex align-center ga-2">
+                <v-icon size="14" color="red-darken-3">mdi-store</v-icon>
+                <span class="font-weight-medium">{{ cabang.nama_cabang }}</span>
               </div>
-              <span class="font-weight-bold text-blue-darken-2">{{ cabang.stok }} pcs</span>
+              <span class="font-weight-bold text-grey-darken-4">
+                {{ Number(cabang.stok).toLocaleString("id-ID") }} pcs
+              </span>
+            </div>
+
+            <div
+              v-if="stokPerCabang.filter((c) => c.stok > 0).length === 0"
+              class="text-center text-medium-emphasis py-6"
+              style="font-size: 11px"
+            >
+              Tidak ada cabang dengan stok tersedia.
             </div>
 
             <div
               class="d-flex align-center justify-space-between px-3 py-2"
-              style="font-size: 11px; background: #fff3e0; border-top: 2px solid #ef6c00"
+              style="font-size: 11px; background: #ffebee; border-top: 2px solid #b71c1c"
             >
-              <span class="font-weight-bold text-orange-darken-3">TOTAL</span>
-              <span class="font-weight-black text-orange-darken-3">
-                {{ stokPerCabang.reduce((s, c) => s + Number(c.stok), 0) }} pcs
+              <span class="font-weight-bold text-red-darken-4">TOTAL SELURUH CABANG</span>
+              <span class="font-weight-black text-red-darken-4">
+                {{ stokPerCabang.reduce((s, c) => s + Number(c.stok), 0).toLocaleString("id-ID") }}
+                pcs
               </span>
             </div>
           </div>
@@ -1878,23 +1946,20 @@ watch([page, itemsPerPage], () => {
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="isSesionalDialogOpen" max-width="750px" scrollable persistent>
+    <!-- DIALOG SETTING SESIONAL -->
+    <v-dialog v-model="isSesionalDialogOpen" max-width="760px" scrollable persistent>
       <v-card class="rounded-lg">
-        <v-toolbar color="teal-darken-1" density="compact">
-          <v-toolbar-title
-            class="text-subtitle-2 font-weight-bold"
-            style="white-space: nowrap; overflow: visible"
-          >
+        <v-toolbar color="red-darken-3" density="compact">
+          <v-icon start class="ml-3">mdi-weather-sunset-up</v-icon>
+          <v-toolbar-title class="text-subtitle-2 font-weight-bold">
             SETTING KATEGORI BARANG SESIONAL — {{ selectedCabang || "..." }}
           </v-toolbar-title>
           <v-spacer />
           <v-btn icon="mdi-close" variant="text" @click="isSesionalDialogOpen = false" />
         </v-toolbar>
 
-        <!-- Search & Info bar -->
-        <!-- Search & Info bar — ganti yang lama -->
         <div
-          class="d-flex align-center gap-2 px-3 py-2 bg-grey-lighten-4 border-b"
+          class="d-flex align-center ga-2 px-3 py-2 bg-grey-lighten-4 border-b"
           style="flex-wrap: nowrap"
         >
           <v-text-field
@@ -1903,16 +1968,17 @@ watch([page, itemsPerPage], () => {
             density="compact"
             hide-details
             variant="outlined"
+            color="red-darken-3"
             prepend-inner-icon="mdi-magnify"
             clearable
             style="max-width: 240px; font-size: 11px; flex-shrink: 0"
           />
 
-          <div class="d-flex align-center gap-1" style="flex-shrink: 0">
-            <v-chip size="x-small" color="orange" variant="tonal" class="font-weight-bold">
+          <div class="d-flex align-center ga-1" style="flex-shrink: 0">
+            <v-chip size="x-small" color="amber-darken-4" variant="tonal" class="font-weight-bold">
               {{ sesionalItems.filter((i) => !i.sales_kategori).length }} belum di-set
             </v-chip>
-            <v-chip size="x-small" color="teal" variant="tonal" class="font-weight-bold">
+            <v-chip size="x-small" color="green-darken-3" variant="tonal" class="font-weight-bold">
               {{ sesionalItems.filter((i) => i.sales_kategori).length }} sudah di-set
             </v-chip>
           </div>
@@ -1927,22 +1993,24 @@ watch([page, itemsPerPage], () => {
           </span>
         </div>
 
-        <!-- Tabel -->
         <v-card-text class="pa-0" style="max-height: 420px; overflow-y: auto">
           <v-table density="compact" style="font-size: 11px">
             <thead style="position: sticky; top: 0; z-index: 2">
-              <tr style="background: #e0f2f1">
-                <th style="font-size: 11px; padding: 6px 12px">Kode</th>
-                <th style="font-size: 11px; padding: 6px 12px">Nama Barang</th>
-                <th style="font-size: 11px; padding: 6px 12px; width: 180px" class="text-center">
+              <tr style="background: #ffebee">
+                <th style="font-size: 11px; padding: 6px 12px; color: #b71c1c">Kode</th>
+                <th style="font-size: 11px; padding: 6px 12px; color: #b71c1c">Nama Barang</th>
+                <th
+                  style="font-size: 11px; padding: 6px 12px; width: 190px; color: #b71c1c"
+                  class="text-center"
+                >
                   Kategori Buffer
-                  <span class="text-caption text-medium-emphasis ml-1">(semua ukuran)</span>
+                  <span class="text-caption text-medium-emphasis ml-1">(all size)</span>
                 </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="paginatedSesionalItems.length === 0">
-                <td colspan="3" class="text-center text-grey py-4" style="font-size: 11px">
+                <td colspan="3" class="text-center text-grey py-6" style="font-size: 11px">
                   Tidak ada barang sesional.
                 </td>
               </tr>
@@ -1952,52 +2020,52 @@ watch([page, itemsPerPage], () => {
                 style="height: 40px"
                 :style="item.sales_kategori ? '' : 'background: #fffde7'"
               >
-                <td style="font-size: 11px; padding: 4px 12px">{{ item.kode }}</td>
+                <td style="font-size: 11px; padding: 4px 12px; font-family: monospace">
+                  {{ item.kode }}
+                </td>
                 <td style="font-size: 11px; padding: 4px 12px">
                   {{ item.nama }}
                   <span
                     v-if="!item.sales_kategori"
                     style="font-size: 9px; margin-left: 4px"
-                    class="text-orange font-weight-bold"
+                    class="text-amber-darken-4 font-weight-bold"
                   >
-                    ← belum di-set
+                    • belum di-set
                   </span>
                 </td>
                 <td style="padding: 4px 8px">
                   <v-select
-                    v-model="
-                      sesionalItems[sesionalItems.findIndex((s) => s.kode === item.kode)]
-                        .sales_kategori
-                    "
+                    v-model="item.sales_kategori"
                     :items="[{ title: '— Belum di-set —', value: null }, ...kategoriOptions]"
                     item-title="title"
                     item-value="value"
                     density="compact"
                     hide-details
                     variant="outlined"
+                    color="red-darken-3"
                     style="font-size: 11px"
-                    :placeholder="'— Belum di-set —'"
                   >
                     <template #selection="{ item: selItem }">
-                      <span v-if="selItem.value === null" class="text-medium-emphasis"
-                        >— Belum di-set —</span
-                      >
+                      <span v-if="selItem.value === null" class="text-medium-emphasis">
+                        — Belum di-set —
+                      </span>
                       <v-chip
                         v-else
                         size="x-small"
                         variant="flat"
+                        class="font-weight-bold text-uppercase"
                         :color="
                           selItem.value === 'xlarge'
                             ? 'green-darken-3'
                             : selItem.value === 'large'
-                            ? 'light-green'
+                            ? 'light-green-lighten-1'
                             : selItem.value === 'medium'
-                            ? 'yellow-darken-2'
+                            ? 'amber-lighten-2'
                             : 'red-darken-1'
                         "
                         :style="
                           selItem.value === 'medium'
-                            ? 'color:#333'
+                            ? 'color:#4e342e'
                             : selItem.value === 'large'
                             ? 'color:#1b5e20'
                             : ''
@@ -2013,25 +2081,16 @@ watch([page, itemsPerPage], () => {
           </v-table>
         </v-card-text>
 
-        <!-- Pagination bar -->
         <div
           class="d-flex align-center justify-space-between px-4 py-2 border-t"
           style="background: rgb(var(--v-theme-surface)); font-size: 11px"
         >
-          <div class="d-flex align-center gap-2">
+          <div class="d-flex align-center ga-2">
             <span class="text-medium-emphasis">Tampilkan</span>
             <select
               v-model.number="sesionalItemsPerPage"
               @change="sesionalPage = 1"
-              style="
-                appearance: none;
-                background: rgba(var(--v-theme-on-surface), 0.05);
-                border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-                border-radius: 4px;
-                padding: 2px 20px 2px 8px;
-                font-size: 11px;
-                cursor: pointer;
-              "
+              class="pg-select"
             >
               <option :value="20">20</option>
               <option :value="50">50</option>
@@ -2040,7 +2099,7 @@ watch([page, itemsPerPage], () => {
             <span class="text-medium-emphasis">baris</span>
           </div>
 
-          <div class="d-flex align-center gap-1">
+          <div class="d-flex align-center ga-1">
             <v-btn
               icon="mdi-page-first"
               size="x-small"
@@ -2075,32 +2134,39 @@ watch([page, itemsPerPage], () => {
           </div>
 
           <span class="text-medium-emphasis">
-            {{ (sesionalPage - 1) * sesionalItemsPerPage + 1 }}–{{
-              Math.min(sesionalPage * sesionalItemsPerPage, filteredSesionalItems.length)
-            }}
-            dari {{ filteredSesionalItems.length }} item
+            <template v-if="filteredSesionalItems.length > 0">
+              {{ (sesionalPage - 1) * sesionalItemsPerPage + 1 }}–{{
+                Math.min(sesionalPage * sesionalItemsPerPage, filteredSesionalItems.length)
+              }}
+              dari {{ filteredSesionalItems.length }} item
+            </template>
+            <template v-else>0 item</template>
           </span>
         </div>
 
-        <v-card-actions class="pa-3 border-t">
+        <v-card-actions class="pa-3 border-t bg-grey-lighten-5">
           <v-spacer />
-          <v-btn variant="text" @click="isSesionalDialogOpen = false">Batal</v-btn>
+          <v-btn variant="text" class="text-none" @click="isSesionalDialogOpen = false"
+            >Batal</v-btn
+          >
           <v-btn
-            color="teal-darken-1"
+            color="red-darken-3"
             variant="flat"
             class="text-none font-weight-bold px-4"
             :loading="isSavingSesional"
             @click="saveSesional"
           >
-            Simpan
+            Simpan Kategori
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="isSpkDetailOpen" max-width="900px" scrollable>
+    <!-- DIALOG DETAIL SPK AKTIF -->
+    <v-dialog v-model="isSpkDetailOpen" max-width="860px" scrollable>
       <v-card class="rounded-lg">
-        <v-toolbar color="teal-darken-3" density="compact">
+        <v-toolbar color="red-darken-3" density="compact">
+          <v-icon start class="ml-3">mdi-clipboard-text-clock-outline</v-icon>
           <v-toolbar-title class="text-subtitle-2 font-weight-bold">
             DETAIL SPK AKTIF — {{ selectedItemSpk?.kode }} / {{ selectedItemSpk?.ukuran }}
           </v-toolbar-title>
@@ -2109,26 +2175,43 @@ watch([page, itemsPerPage], () => {
         </v-toolbar>
 
         <v-card-text class="pa-0" style="font-size: 11px; max-height: 70vh">
-          <v-table density="compact" class="spk-detail-table">
-            <thead class="bg-grey-lighten-4">
-              <tr>
+          <div class="px-3 py-2 bg-red-lighten-5 border-b text-caption text-grey-darken-3">
+            {{ selectedItemSpk?.nama }} — Size <strong>{{ selectedItemSpk?.ukuran }}</strong>
+          </div>
+
+          <div v-if="isLoadingSpk" class="text-center pa-6">
+            <v-progress-circular indeterminate color="red-darken-3" size="32" />
+          </div>
+
+          <v-table v-else density="compact" class="spk-detail-table">
+            <thead>
+              <tr style="background: #f5f5f5">
                 <th class="py-2 px-3">Nomor SPK</th>
                 <th class="py-2 px-3">Nama Barang</th>
-                <th class="py-2 px-3 text-center">Qty</th>
+                <th class="py-2 px-3 text-end">Sisa Qty</th>
                 <th class="py-2 px-3">Tgl SPK</th>
-                <th class="py-2 px-3 text-error">Dateline</th>
+                <th class="py-2 px-3 text-red-darken-3">Dateline</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="s in detailSpkList" :key="s.spk_nomor">
-                <td class="px-3 font-weight-bold text-blue-darken-3">{{ s.spk_nomor }}</td>
-                <td class="px-3">{{ s.spk_nama }}</td>
-                <td class="px-3 text-center font-weight-bold">{{ s.spkd_qtyorder }}</td>
-                <td class="px-3 text-grey-darken-2">
-                  {{ new Date(s.spk_tanggal).toLocaleDateString() }}
+              <tr v-if="detailSpkList.length === 0">
+                <td colspan="5" class="text-center text-medium-emphasis py-6">
+                  Tidak ada rincian SPK aktif ditemukan.
                 </td>
-                <td class="px-3 font-weight-bold text-error">
-                  {{ new Date(s.spk_dateline).toLocaleDateString() }}
+              </tr>
+              <tr v-for="s in detailSpkList" :key="s.spk_nomor">
+                <td class="px-3 font-weight-bold text-red-darken-3" style="font-family: monospace">
+                  {{ s.spk_nomor }}
+                </td>
+                <td class="px-3">{{ s.spk_nama }}</td>
+                <td class="px-3 text-end font-weight-bold">
+                  {{ Number(s.spkd_qtyorder).toLocaleString("id-ID") }}
+                </td>
+                <td class="px-3 text-grey-darken-2">
+                  {{ new Date(s.spk_tanggal).toLocaleDateString("id-ID") }}
+                </td>
+                <td class="px-3 font-weight-bold text-red-darken-3">
+                  {{ new Date(s.spk_dateline).toLocaleDateString("id-ID") }}
                 </td>
               </tr>
             </tbody>
@@ -2140,6 +2223,149 @@ watch([page, itemsPerPage], () => {
 </template>
 
 <style scoped>
+/* =========================================================
+   KAOSAN RETAIL RED THEME TOKENS & OVERRIDES
+   ========================================================= */
+.kaosan-theme {
+  --kaosan-red: #c62828;
+  --kaosan-red-dark: #b71c1c;
+  --kaosan-red-soft: #ffebee;
+  --kaosan-red-border: #ef9a9a;
+}
+
+.kaosan-primary-btn {
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.28) !important;
+}
+
+.kaosan-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  background: linear-gradient(90deg, #b71c1c 0%, #c62828 100%);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.kaosan-mode-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #ffebee;
+  border-bottom: 1px solid #ffcdd2;
+  color: #b71c1c;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* Status KPI Strip */
+.status-kpi-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: #fafafa;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #e0e0e0;
+  background: #ffffff;
+  font-size: 10.5px;
+  color: #424242;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.kpi-pill:hover {
+  border-color: #c62828;
+  background: #fff5f5;
+}
+
+.kpi-pill.active {
+  border-color: #b71c1c;
+  background: #ffebee;
+  color: #b71c1c;
+  font-weight: 700;
+}
+
+.kpi-pill strong {
+  font-weight: 800;
+}
+
+.kpi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Table Header Kaosan Crimson */
+.kaosan-red-table :deep(thead th) {
+  background: linear-gradient(180deg, #c62828 0%, #b71c1c 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.3px;
+  border-bottom: 2px solid #8e0000 !important;
+  white-space: nowrap;
+}
+
+.kaosan-red-table :deep(tbody tr:hover td) {
+  background-color: #fff8f8 !important;
+}
+
+/* Size Badge */
+.size-badge {
+  display: inline-block;
+  min-width: 28px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f5f5f5;
+  border: 1px solid #e0e0e0;
+  font-weight: 800;
+  font-size: 10px;
+  color: #212121;
+}
+
+/* Status Badges */
+.status-tag {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+}
+.status-overstock {
+  color: #e65100;
+}
+.status-restock {
+  color: #c62828;
+}
+.status-kurang {
+  color: #ef6c00;
+}
+.status-ok {
+  color: #2e7d32;
+}
+
+.clickable-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.clickable-link:hover {
+  opacity: 0.8;
+}
+
 /* Dialog Settings & Labels */
 .box-label {
   font-size: 11px;
@@ -2150,9 +2376,10 @@ watch([page, itemsPerPage], () => {
   padding-bottom: 4px;
 }
 
-/* Mengikuti Global CSS Table Resizer */
+/* Table Resizer */
 .resizable-header {
   position: relative;
+  user-select: none;
 }
 .header-content {
   display: flex;
@@ -2177,7 +2404,7 @@ watch([page, itemsPerPage], () => {
 }
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgb(var(--v-theme-on-primary));
+  border-right: 2px solid rgba(255, 255, 255, 0.85);
 }
 
 .table-scroll-area {
@@ -2193,12 +2420,13 @@ watch([page, itemsPerPage], () => {
   overflow: auto !important;
 }
 
+/* Sticky Grand Total Footer */
 .qty-footer-row td {
   position: sticky !important;
   bottom: 0 !important;
   z-index: 5;
-  background-color: #e3f2fd !important;
-  border-top: 2px solid #0d47a1 !important;
+  background-color: #ffebee !important;
+  border-top: 2px solid #b71c1c !important;
   font-size: 11px !important;
   height: 36px !important;
   padding: 0 8px !important;
@@ -2225,13 +2453,9 @@ watch([page, itemsPerPage], () => {
 
 .filter-label {
   font-size: 11px;
-  font-weight: 600;
-  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-weight: 700;
+  color: rgba(var(--v-theme-on-surface), 0.7);
   white-space: nowrap;
-}
-
-.search-field {
-  max-width: 220px;
 }
 
 /* Browse layout */
@@ -2256,11 +2480,6 @@ watch([page, itemsPerPage], () => {
   flex-direction: column;
 }
 
-.browse-content :deep(.v-table__wrapper) {
-  flex-grow: 1;
-  overflow: auto !important;
-}
-
 .table-pagination {
   flex-shrink: 0;
   display: flex;
@@ -2275,13 +2494,13 @@ watch([page, itemsPerPage], () => {
 
 .pg-info {
   font-size: 11px;
-  color: rgba(var(--v-theme-on-surface), 0.6);
+  color: rgba(var(--v-theme-on-surface), 0.65);
   white-space: nowrap;
 }
 
 .pg-info strong {
-  color: rgb(var(--v-theme-on-surface));
-  font-weight: 700;
+  color: #b71c1c;
+  font-weight: 800;
 }
 
 .pg-buttons {
@@ -2300,11 +2519,13 @@ watch([page, itemsPerPage], () => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.1s;
+  transition: all 0.12s;
 }
 
 .pg-btn:hover:not(:disabled) {
-  background: rgba(var(--v-theme-primary), 0.08);
+  background: #ffebee;
+  border-color: #c62828;
+  color: #b71c1c;
 }
 
 .pg-btn:disabled {
@@ -2314,9 +2535,10 @@ watch([page, itemsPerPage], () => {
 
 .pg-current {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 0 8px;
   white-space: nowrap;
+  color: #b71c1c;
 }
 
 .pg-perpage {
@@ -2334,7 +2556,7 @@ watch([page, itemsPerPage], () => {
   font-size: 11px;
   color: rgb(var(--v-theme-on-surface));
   cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%23999'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%23b71c1c'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 5px center;
 }
@@ -2344,23 +2566,21 @@ watch([page, itemsPerPage], () => {
   flex-wrap: nowrap !important;
   gap: 8px !important;
   padding: 6px 12px !important;
-  overflow: hidden !important;
+  overflow-x: auto !important;
   height: auto !important;
 }
 
-/* Cabang select - lebar fixed */
 .buffer-filter-section :deep(.cabang-select) {
   flex: 0 0 auto !important;
-  width: 150px !important;
-  max-width: 150px !important;
+  width: 155px !important;
+  max-width: 155px !important;
 }
 
-/* Search field - bisa flex grow */
 .buffer-filter-section :deep(.search-field) {
   flex: 1 1 auto !important;
   width: 100% !important;
-  max-width: 400px !important;
-  min-width: 200px !important;
+  max-width: 340px !important;
+  min-width: 190px !important;
 }
 
 .buffer-filter-section :deep(.search-field .v-input__control),
@@ -2371,20 +2591,20 @@ watch([page, itemsPerPage], () => {
   min-width: 0 !important;
 }
 
-/* Kategori select - lebar fixed */
 .buffer-filter-section :deep(.kategori-select) {
   flex: 0 0 auto !important;
-  width: 150px !important;
-  max-width: 150px !important;
+  width: 135px !important;
+  max-width: 135px !important;
 }
 
+/* Info Dialog Styling */
 .section-title {
   font-size: 11px;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.3px;
   padding-bottom: 4px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid #ffcdd2;
   margin-bottom: 8px;
   display: flex;
   align-items: center;
@@ -2392,7 +2612,7 @@ watch([page, itemsPerPage], () => {
 
 .section-body {
   padding-left: 4px;
-  color: rgba(0, 0, 0, 0.75);
+  color: rgba(0, 0, 0, 0.78);
 }
 
 .info-table {
@@ -2402,10 +2622,11 @@ watch([page, itemsPerPage], () => {
 }
 
 .info-table th {
-  background: #eceff1;
-  padding: 4px 8px;
+  background: #ffebee;
+  color: #b71c1c;
+  padding: 5px 8px;
   text-align: left;
-  border: 1px solid #cfd8dc;
+  border: 1px solid #ffcdd2;
   font-weight: 700;
 }
 
@@ -2416,15 +2637,19 @@ watch([page, itemsPerPage], () => {
 }
 
 .info-box {
-  background: #e3f2fd;
-  border: 1px solid #90caf9;
+  background: #fff5f5;
+  border: 1px solid #ef9a9a;
   border-radius: 4px;
   padding: 6px 10px;
-  font-size: 10px;
-  color: #1565c0;
+  font-size: 10.5px;
+  color: #b71c1c;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
+}
+
+.hover-row:hover {
+  background-color: #fff5f5;
 }
 
 /* Label chips */
@@ -2508,6 +2733,6 @@ watch([page, itemsPerPage], () => {
 }
 
 .spk-detail-table :deep(tbody tr:hover) {
-  background-color: #f1f8e9 !important;
+  background-color: #fff5f5 !important;
 }
 </style>

@@ -13,6 +13,7 @@ import type { ProductPanelSelection } from "@/components/panel/ProductSidePanel.
 import StickerSearchModal from "@/components/lookup/StickerSearchModal.vue";
 import type { AxiosError } from "axios";
 import axios from "axios";
+import type { DataTableHeader } from "vuetify";
 
 // --- Tipe Data ---
 interface Header {
@@ -21,6 +22,7 @@ interface Header {
   approved: string | null;
   cabang_kode?: string;
 }
+
 interface Item {
   id: number;
   kode: string;
@@ -39,6 +41,7 @@ interface Item {
   imageUrl: string | null;
   fileObject?: File | null;
 }
+
 interface BackendItem {
   kode: string;
   barcode: string;
@@ -53,8 +56,9 @@ interface BackendItem {
   kodebaru: string;
   diskon: number;
   hargabaru: number;
-  pcd_gambar_url: string | null; // <-- Kunci utamanya di sini
+  pcd_gambar_url: string | null;
 }
+
 interface StickerItem {
   id: number;
   kode: string; // Kode item kaos parent
@@ -66,6 +70,7 @@ interface StickerItem {
   jumlah: number;
   harga: number;
 }
+
 interface ProductDetail {
   kode: string;
   barcode: string;
@@ -75,6 +80,7 @@ interface ProductDetail {
   harga: number;
   hpp: number;
 }
+
 interface StickerResponse {
   pcs_kode: string;
   pcs_kodes: string;
@@ -85,8 +91,9 @@ interface StickerResponse {
   pcs_jumlah: number;
   harga: number;
 }
+
 interface StickerLookupResult {
-  kode: string; // Ini adalah kode stiker (misal: ST-001)
+  kode: string;
   barcode: string;
   nama: string;
   ukuran: string;
@@ -112,11 +119,10 @@ const isEditMode = computed(() => !!route.params.nomor);
 const pageTitle = computed(() =>
   isEditMode.value ? "Ubah Pengajuan Barcode" : "Buat Pengajuan Barcode"
 );
-const hasApprovalRights = computed(() => authStore.user?.canApprovePrice); // Asumsi hak akses
+const hasApprovalRights = computed(() => authStore.user?.canApprovePrice);
 const canView = computed(() => authStore.can(MENU_ID, "view"));
 const canInsert = computed(() => authStore.can(MENU_ID, "insert"));
 const canEdit = computed(() => authStore.can(MENU_ID, "edit"));
-// Izin simpan bergantung pada mode (insert/edit)
 const canSave = computed(() => (isEditMode.value ? canEdit.value : canInsert.value));
 const canApprove = computed(() => authStore.user?.canApprovePrice || false);
 
@@ -125,6 +131,7 @@ const header = reactive<Header>({
   tanggal: format(new Date(), "yyyy-MM-dd"),
   approved: null,
 });
+
 const items = ref<Item[]>([]);
 const stickers = ref<StickerItem[]>([]);
 const jenisRejectOptions = ref<JenisOption[]>([]);
@@ -135,15 +142,17 @@ const isApproved = ref(false);
 const dialogs = reactive({ stickerSearch: false, confirm: false });
 const isProductPanelVisible = ref(false);
 const activeRowIndex = ref(0);
-// const activeParentKode = ref('');
 const dialogConfirm = reactive({ show: false, title: "", text: "", onConfirm: () => {} });
+
 const formatRupiah = (value: number) => {
   return new Intl.NumberFormat("id-ID").format(Math.round(value || 0));
 };
+
 const selectedKaosItem = ref<Item[]>([]);
 const isUploading = reactive<Record<number, boolean>>({});
-const fileInputRef = ref<HTMLInputElement | null>(null); // <-- TAMBAHKAN INI
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const activeUploadItem = ref<Item | null>(null);
+
 const dialogPrintSuccess = reactive({
   show: false,
   nomor: "",
@@ -156,71 +165,120 @@ const previewDialog = reactive({
   url: "",
 });
 
-// --- Konfigurasi Tabel ---
-const itemsHeaders = computed(() =>
-  [
-    { title: "Kode Kaos", key: "kode", width: "100px" },
-    { title: "Nama Barang", key: "nama" },
-    { title: "Ukuran", key: "ukuran", width: "60px" },
-    { title: "Gambar", key: "image", width: "220px", sortable: false },
-    { title: "Stok", key: "stok", width: "60px", "v-if": !hasApprovalRights.value },
-    { title: "Jumlah", key: "jumlah", width: "60px" },
-    { title: "Harga/Pcs", key: "harga", width: "60px" },
-    { title: "Harga DTF", key: "hargaDtf", width: "60px" },
-    { title: "Jenis", key: "jenis", width: "100px" },
-    { title: "Ket", key: "ket", width: "100px" },
-    ...(hasApprovalRights.value
-      ? [
-          { title: "Diskon %", key: "diskon", width: "60px" },
-          { title: "Harga Baru", key: "hargabaru", width: "90px" },
-          { title: "Barcode Baru", key: "kodebaru", width: "90px" },
-        ]
-      : []),
-    { title: "Actions", key: "actions", sortable: false, width: "50px" },
-  ].filter((h) => h["v-if"] !== false)
+// --- Ringkasan Computed ---
+const validItems = computed(() => items.value.filter((i) => i.kode && i.kode.trim() !== ""));
+const validStickers = computed(() =>
+  stickers.value.filter((s) => s.kodes && s.kodes.trim() !== "")
 );
 
-const stickersHeaders = computed(() =>
-  [
-    { title: "Kode Kaos Induk", key: "kode", width: "150px" },
-    { title: "Kode Stiker", key: "kodes", width: "150px" },
-    { title: "Nama Stiker", key: "nama" },
-    { title: "Ukuran", key: "ukuran", width: "60px" },
-    { title: "Stok", key: "stok", width: "60px", "v-if": !hasApprovalRights.value },
-    { title: "Jumlah", key: "jumlah", width: "60px" },
-    { title: "Harga", key: "harga", width: "80px" },
-    { title: "Actions", key: "actions", sortable: false, width: "50px" },
-  ].filter((h) => h["v-if"] !== false)
-);
+const summary = computed(() => {
+  let totalQtyKaos = 0;
+  let totalNilaiDtf = 0;
+  let totalNilaiBaru = 0;
 
-// 2. Helper untuk mendapatkan URL origin backend dari baseURL axios
-// (misal: 'http://localhost:3000/api' -> 'http://localhost:3000')
+  for (const item of validItems.value) {
+    totalQtyKaos += Number(item.jumlah) || 0;
+    totalNilaiDtf += Number(item.hargaDtf) || 0;
+    totalNilaiBaru +=
+      Number(item.hargabaru) > 0 ? Number(item.hargabaru) : Number(item.hargaDtf) || 0;
+  }
+
+  const totalQtyStiker = validStickers.value.reduce((acc, s) => acc + (Number(s.jumlah) || 0), 0);
+
+  return {
+    skuKaos: validItems.value.length,
+    qtyKaos: totalQtyKaos,
+    qtyStiker: totalQtyStiker,
+    nilaiDtf: totalNilaiDtf,
+    nilaiBaru: totalNilaiBaru,
+  };
+});
+
+// --- Konfigurasi Tabel (10.1 Header Kapital, 10.5.4 Lebar Kode Cukup) ---
+const itemsHeaders = computed<DataTableHeader[]>(() => [
+  { title: "KODE KAOS", key: "kode", width: "165px" },
+  { title: "NAMA BARANG", key: "nama", width: "240px" },
+  { title: "SIZE", key: "ukuran", align: "center", width: "64px" },
+  { title: "GAMBAR", key: "image", align: "center", width: "92px", sortable: false },
+  ...(!hasApprovalRights.value
+    ? [{ title: "STOK", key: "stok", align: "end" as const, width: "70px" }]
+    : []),
+  { title: "JUMLAH", key: "jumlah", align: "end", width: "80px" },
+  { title: "HARGA/PCS", key: "harga", align: "end", width: "96px" },
+  { title: "HARGA DTF", key: "hargaDtf", align: "end", width: "100px" },
+  { title: "JENIS", key: "jenis", width: "130px" },
+  { title: "KETERANGAN", key: "ket", width: "140px" },
+  ...(hasApprovalRights.value
+    ? [
+        { title: "DISKON %", key: "diskon", align: "end" as const, width: "82px" },
+        { title: "HARGA BARU", key: "hargabaru", align: "end" as const, width: "104px" },
+        { title: "BARCODE BARU", key: "kodebaru", width: "125px" },
+      ]
+    : []),
+  { title: "AKSI", key: "actions", align: "center", sortable: false, width: "48px" },
+]);
+
+const stickersHeaders = computed<DataTableHeader[]>(() => [
+  { title: "KODE KAOS INDUK", key: "kode", width: "165px" },
+  { title: "KODE STIKER", key: "kodes", width: "165px" },
+  { title: "NAMA STIKER", key: "nama", width: "250px" },
+  { title: "SIZE", key: "ukuran", align: "center", width: "68px" },
+  ...(!hasApprovalRights.value
+    ? [{ title: "STOK", key: "stok", align: "end" as const, width: "72px" }]
+    : []),
+  { title: "JUMLAH", key: "jumlah", align: "end", width: "82px" },
+  { title: "HARGA", key: "harga", align: "end", width: "96px" },
+  { title: "AKSI", key: "actions", align: "center", sortable: false, width: "48px" },
+]);
+
+// Helper URL origin backend
 let backendOrigin = "";
 try {
-  // Cek dulu apakah baseURL valid dan merupakan URL absolut
   if (
     api.defaults.baseURL &&
     (api.defaults.baseURL.startsWith("http://") || api.defaults.baseURL.startsWith("https://"))
   ) {
-    // Jika ya, ambil origin-nya
     backendOrigin = new URL(api.defaults.baseURL).origin;
   } else {
-    // Jika baseURL relative ('/api'), undefined, atau invalid (seperti '103.94.238.252' saja),
-    // kita asumsikan backend (dan gambar) ada di origin yang sama dengan frontend.
     backendOrigin = window.location.origin;
   }
 } catch (e) {
-  // Fallback jika terjadi error aneh
   console.warn("Gagal mem-parse baseURL API, menggunakan location.origin sebagai fallback.", e);
   backendOrigin = window.location.origin;
 }
+
+// --- Helper Pewarnaan Baris (getRowTextColor) & Input ---
+const isItemOverStock = (item: Item) => {
+  return (
+    Boolean(item.kode) &&
+    !hasApprovalRights.value &&
+    Number(item.jumlah || 0) > Number(item.stok || 0)
+  );
+};
+
+const getRowTextColor = (item: Item) => {
+  if (!item.kode) return "";
+  if (isItemOverStock(item)) return "row-warning-amber";
+  return "";
+};
+
+const moveCursorToEnd = (event: Event) => {
+  const target = event.target as HTMLInputElement | null;
+  if (!target) return;
+  requestAnimationFrame(() => {
+    const len = target.value.length;
+    target.setSelectionRange(len, len);
+  });
+};
+
+const genLocalId = () => -(Date.now() + Math.floor(Math.random() * 100000));
 
 // --- Methods ---
 const addNewRow = () => {
   const last = items.value[items.value.length - 1];
   if (!last || last.kode) {
     items.value.push({
-      id: Date.now() + Math.random(),
+      id: genLocalId(),
       kode: "",
       nama: "",
       ukuran: "",
@@ -234,7 +292,7 @@ const addNewRow = () => {
       diskon: 0,
       hargabaru: 0,
       kodebaru: "",
-      imageUrl: null, // <-- TAMBAHKAN INI
+      imageUrl: null,
       fileObject: null,
     });
   }
@@ -247,12 +305,11 @@ const addNewStickerRow = () => {
     return;
   }
 
-  // Hanya tambah baris jika baris terakhir sudah diisi
   const lastSticker = stickers.value[stickers.value.length - 1];
   if (!lastSticker || lastSticker.kodes) {
     stickers.value.push({
-      id: Date.now() + Math.random(),
-      kode: parentKode, // Mengunci ke kaos induk yang dipilih
+      id: genLocalId(),
+      kode: parentKode,
       kodes: "",
       nama: "",
       ukuran: "",
@@ -265,15 +322,20 @@ const addNewStickerRow = () => {
 };
 
 const removeRow = (id: number) => {
+  const removed = items.value.find((i) => i.id === id);
   items.value = items.value.filter((i) => i.id !== id);
+  if (removed?.kode) {
+    selectedKaosItem.value = selectedKaosItem.value.filter((s) => s.id !== id);
+  }
   if (items.value.length === 0) addNewRow();
 };
+
 const removeStickerRow = (id: number) => {
   stickers.value = stickers.value.filter((s) => s.id !== id);
 };
 
 const openProductSearch = (index: number) => {
-  if (hasApprovalRights.value || isApproved.value || !canSave.value) return;
+  if (isApproved.value || !canSave.value) return;
   activeRowIndex.value = index;
   isProductPanelVisible.value = true;
 };
@@ -306,8 +368,8 @@ const onPanelProductsAdded = async (selections: ProductPanelSelection[]) => {
 
     const responses = await Promise.all(detailPromises);
 
-    const newItems: Item[] = responses.map((res) => ({
-      id: Date.now() + Math.random(),
+    const newItems: Item[] = responses.map((res, idx) => ({
+      id: -(Date.now() + idx + 1),
       kode: res.data.kode,
       barcode: res.data.barcode,
       nama: res.data.nama,
@@ -344,6 +406,7 @@ const showConfirmation = (title: string, text: string, onConfirm: () => void) =>
   dialogConfirm.onConfirm = onConfirm;
   dialogConfirm.show = true;
 };
+
 const closeForm = () => router.push({ name: "PengajuanBarcode" });
 const handleCancel = () => {
   showConfirmation("Konfirmasi Batal", "Batalkan semua perubahan dan kosongkan form?", resetForm);
@@ -357,10 +420,7 @@ const handleDiskonChange = (item: Item) => {
   const diskonPersen = Number(item.diskon) || 0;
 
   if (diskonPersen > 0) {
-    // Hitung harga baru otomatis
     item.hargabaru = Math.round(baseHarga - (diskonPersen / 100) * baseHarga);
-
-    // Otomatis centang Approved jika user memiliki hak akses
     if (canApprove.value) {
       isApproved.value = true;
     }
@@ -371,7 +431,6 @@ const handleDiskonChange = (item: Item) => {
 
 const handleHargaBaruChange = (item: Item) => {
   if (!item.kode || !item.hargabaru) return;
-  // Reset diskon jika user input nominal manual
   item.diskon = 0;
   if (canApprove.value) isApproved.value = true;
 };
@@ -381,15 +440,14 @@ const save = () => {
     toast.error("Anda tidak memiliki izin untuk menyimpan data ini.");
     return;
   }
-  // Validasi dari Delphi
   if (!isEditMode.value && new Date(header.tanggal) < new Date(format(new Date(), "yyyy-MM-dd"))) {
     return toast.error("Tanggal tidak boleh mundur dari hari ini.");
   }
 
-  const validItems = items.value.filter((i) => i.kode);
-  if (validItems.length === 0) return toast.error("Detail item harus diisi.");
+  const currentValidItems = items.value.filter((i) => i.kode);
+  if (currentValidItems.length === 0) return toast.error("Detail item harus diisi.");
 
-  for (const item of validItems) {
+  for (const item of currentValidItems) {
     if (!item.jumlah || item.jumlah <= 0)
       return toast.error(`Jumlah untuk item '${item.nama}' harus diisi.`);
     if (!item.harga || item.harga <= 0)
@@ -399,9 +457,8 @@ const save = () => {
       return toast.error(`Jumlah untuk '${item.nama}' tidak boleh melebihi stok.`);
   }
 
-  // [BARU] Jika Approved dicentang, setiap item wajib punya Diskon % atau Harga Baru terisi
   if (isApproved.value) {
-    const itemBelumDiskon = validItems.find(
+    const itemBelumDiskon = currentValidItems.find(
       (item) => (Number(item.diskon) || 0) <= 0 && (Number(item.hargabaru) || 0) <= 0
     );
     if (itemBelumDiskon) {
@@ -411,19 +468,22 @@ const save = () => {
     }
   }
 
-  showConfirmation("Konfirmasi Simpan", "Anda yakin ingin menyimpan data ini?", executeSave);
+  showConfirmation(
+    "Konfirmasi Simpan Pengajuan",
+    `Simpan pengajuan barcode dengan ${currentValidItems.length} item kaos?`,
+    executeSave
+  );
 };
 
 const executeSave = async () => {
   if (!canSave.value) {
     toast.error("Anda tidak memiliki izin untuk menyimpan data ini.");
-    isSaving.value = false; // Pastikan loading dihentikan
+    isSaving.value = false;
     return;
   }
-  // [BARU] Guard ganda — pastikan tidak lolos kalau dipanggil di luar alur save()
   if (isApproved.value) {
-    const validItems = items.value.filter((i) => i.kode);
-    const itemBelumDiskon = validItems.find(
+    const currentValidItems = items.value.filter((i) => i.kode);
+    const itemBelumDiskon = currentValidItems.find(
       (item) => (Number(item.diskon) || 0) <= 0 && (Number(item.hargabaru) || 0) <= 0
     );
     if (itemBelumDiskon) {
@@ -436,7 +496,12 @@ const executeSave = async () => {
   let savedNomor = isEditMode.value ? header.nomor : "";
   try {
     const payload = {
-      header,
+      header: {
+        nomor: header.nomor,
+        tanggal: header.tanggal,
+        approved: header.approved,
+        cabang_kode: header.cabang_kode,
+      },
       items: items.value.filter((i) => i.kode),
       stickers: stickers.value.filter((s) => s.kodes),
       isNew: !isEditMode.value,
@@ -458,26 +523,22 @@ const executeSave = async () => {
       toast.info(`Mengunggah ${itemsWithFiles.length} gambar...`);
 
       for (const item of itemsWithFiles) {
-        if (!item.fileObject) continue; // Pengecekan typescript
+        if (!item.fileObject) continue;
 
         isUploading[item.id] = true;
         const formData = new FormData();
         formData.append("image", item.fileObject);
-        formData.append("nomor", savedNomor); // Gunakan nomor yang sudah tersimpan/baru
+        formData.append("nomor", savedNomor);
         formData.append("kode", item.kode);
         formData.append("ukuran", item.ukuran);
 
         try {
-          // Panggil API upload per item
           await api.post("/pengajuan-barcode-form/upload-item-image", formData, {
             headers: { "Content-Type": "multipart/form-data" },
           });
-
-          // Bersihkan file object setelah berhasil
           item.fileObject = null;
         } catch (err: unknown) {
           const error = err as AxiosError<{ message?: string }>;
-
           toast.error(
             error.response?.data?.message ||
               `Gagal upload gambar untuk ${item.nama} (${item.ukuran}).`
@@ -491,7 +552,6 @@ const executeSave = async () => {
     dialogPrintSuccess.nomor = savedNomor;
     dialogPrintSuccess.show = true;
 
-    // Aksi jika user klik "Ya, Cetak"
     dialogPrintSuccess.onConfirm = () => {
       const url = router.resolve({
         name: "CetakBarcodeBaruA4",
@@ -503,18 +563,15 @@ const executeSave = async () => {
       router.push({ name: "PengajuanBarcode" });
     };
 
-    // Aksi jika user klik "Tidak"
     dialogPrintSuccess.onCancel = () => {
       dialogPrintSuccess.show = false;
       router.push({ name: "PengajuanBarcode" });
     };
   } catch (error) {
-    // Error dari STEP 1 (Save Utama)
     const err = error as AxiosError<{ message?: string }>;
     toast.error(err.response?.data?.message || err.message || "Gagal menyimpan data.");
   } finally {
     isSaving.value = false;
-    // Bersihkan local URL object untuk menghindari memory leak
     items.value.forEach((item) => {
       if (item.fileObject && item.imageUrl && item.imageUrl.startsWith("blob:")) {
         URL.revokeObjectURL(item.imageUrl);
@@ -529,16 +586,17 @@ const loadDataForEdit = async (nomor: string) => {
     const response = await api.get(`/pengajuan-barcode-form/${nomor}`);
     const data = response.data;
 
-    Object.assign(header, data.header);
-    header.tanggal = format(parseISO(header.tanggal), "yyyy-MM-dd");
+    header.nomor = data.header.nomor || "";
+    header.tanggal = format(parseISO(data.header.tanggal), "yyyy-MM-dd");
+    header.approved = data.header.approved || null;
+    header.cabang_kode = data.header.cabang_kode;
     isApproved.value = !!data.header.approved;
 
-    items.value = data.items.map((item: BackendItem) => ({
+    items.value = data.items.map((item: BackendItem, idx: number) => ({
       ...item,
-      id: Math.random(),
+      id: idx + 1,
       hargaDtf: 0,
       fileObject: null,
-      // [FIX] Pastikan stok dan nilai angka lainnya adalah Number
       stok: Number(item.stok || 0),
       jumlah: Number(item.jumlah || 0),
       harga: Number(item.harga || 0),
@@ -547,22 +605,19 @@ const loadDataForEdit = async (nomor: string) => {
       imageUrl: item.pcd_gambar_url || null,
     }));
 
-    // --- PERBAIKAN DI SINI ---
-    stickers.value = data.stickers.map((item: StickerResponse) => ({
-      id: Date.now() + Math.random(),
+    stickers.value = data.stickers.map((item: StickerResponse, idx: number) => ({
+      id: idx + 1,
       kode: item.pcs_kode,
       kodes: item.pcs_kodes,
       barcode: item.barcode,
       nama: item.nama,
       ukuran: item.pcs_ukuran,
-      stok: item.stok,
-      jumlah: item.pcs_jumlah,
-      harga: item.harga,
+      stok: Number(item.stok || 0),
+      jumlah: Number(item.pcs_jumlah || 0),
+      harga: Number(item.harga || 0),
     }));
 
-    // --- Picu kalkulasi ulang setelah data terisi ---
     calculateHargaDtf();
-
     toast.success(`Data ${nomor} berhasil dimuat.`);
 
     await nextTick();
@@ -574,38 +629,31 @@ const loadDataForEdit = async (nomor: string) => {
     router.back();
   } finally {
     addNewRow();
-    addNewStickerRow();
+    if (selectedKaosItem.value.length > 0) {
+      addNewStickerRow();
+    }
     isLoading.value = false;
   }
 };
 
 const triggerFileUpload = (item: Item) => {
-  if (!item.kode || isUploading[item.id]) {
-    return;
-  }
-
-  // TIDAK ADA LAGI PENGECEKAN 'isEditMode'
+  if (!item.kode || isUploading[item.id]) return;
   activeUploadItem.value = item;
   fileInputRef.value?.click();
 };
 
 const getFullImageUrl = (url: string | null) => {
   if (!url) return "";
-  // Jika sudah URL penuh (http) atau URL lokal (blob), langsung pakai
   if (url.startsWith("http") || url.startsWith("blob:")) {
     return url;
   }
-  // Jika URL relatif (dimulai dengan '/'), gabungkan dengan origin backend
   return `${backendOrigin}${url}`;
 };
 
 const openImage = (url: string | null) => {
   if (url) {
-    // window.open(url, '_blank'); // <-- HAPUS INI
-
-    // UBAH JADI INI:
-    previewDialog.url = getFullImageUrl(url); // Gunakan helper untuk URL penuh
-    previewDialog.show = true; // Buka dialog
+    previewDialog.url = getFullImageUrl(url);
+    previewDialog.show = true;
   }
 };
 
@@ -615,29 +663,27 @@ const onFileSelect = (event: Event) => {
   const item = activeUploadItem.value;
 
   if (!file || !item) {
-    if (target) target.value = ""; // Reset input
+    if (target) target.value = "";
     return;
   }
 
-  // 1. Simpan file object ke state
   item.fileObject = file;
 
-  // 2. Buat URL preview lokal
   if (item.imageUrl && item.imageUrl.startsWith("blob:")) {
-    // Hapus URL blob lama jika ada untuk hindari memory leak
     URL.revokeObjectURL(item.imageUrl);
   }
-  item.imageUrl = URL.createObjectURL(file); // Ini akan menampilkan preview
+  item.imageUrl = URL.createObjectURL(file);
 
-  // 3. Reset
   activeUploadItem.value = null;
-  if (target) target.value = ""; // Selalu reset file input
+  if (target) target.value = "";
 };
 
 const resetForm = () => {
   Object.assign(header, { nomor: "", tanggal: format(new Date(), "yyyy-MM-dd"), approved: null });
+  isApproved.value = false;
   items.value = [];
   stickers.value = [];
+  selectedKaosItem.value = [];
   addNewRow();
   markAsSaved();
   toast.info("Form telah dibersihkan.");
@@ -660,7 +706,6 @@ const onStickersSelected = (selectedSticker: StickerLookupResult) => {
     return toast.error("Kesalahan: Tidak ada item kaos induk yang dipilih.");
   }
 
-  // Ambil kode stiker dari properti 'kode' milik modal
   const stickerKodeBaru = selectedSticker.kode;
 
   const isDuplicate = stickers.value.some(
@@ -675,8 +720,8 @@ const onStickersSelected = (selectedSticker: StickerLookupResult) => {
   }
 
   const targetItem = stickers.value[activeRowIndex.value];
+  if (!targetItem) return;
 
-  // TypeScript sekarang menjamin properti di bawah ini ada dan tipenya benar
   targetItem.kode = parentItem.kode;
   targetItem.kodes = stickerKodeBaru;
   targetItem.nama = selectedSticker.nama;
@@ -688,7 +733,7 @@ const onStickersSelected = (selectedSticker: StickerLookupResult) => {
 };
 
 const handleKodeKeydown = (e: KeyboardEvent, index: number) => {
-  if (hasApprovalRights.value || isApproved.value || !canSave.value) {
+  if (isApproved.value || !canSave.value) {
     return;
   }
 
@@ -704,18 +749,10 @@ watch([items, stickers], calculateHargaDtf, { deep: true });
 watch(
   [items, stickers],
   () => {
-    // Abaikan jika sedang loading atau saving
     if (isLoading.value || isSaving.value) return;
-
-    // Cek apakah ada data yang "bermakna"
     const hasItems = items.value.some((i) => i.kode !== "");
     const hasStickers = stickers.value.some((s) => s.kodes !== "");
-
-    if (hasItems || hasStickers) {
-      uiStore.setUnsavedChanges(true);
-    } else {
-      uiStore.setUnsavedChanges(false);
-    }
+    uiStore.setUnsavedChanges(hasItems || hasStickers);
   },
   { deep: true }
 );
@@ -723,11 +760,9 @@ watch(
 onMounted(async () => {
   markAsSaved();
   if (!canView.value) {
-    isLoading.value = false; // Hentikan loading
+    isLoading.value = false;
     toast.error("Anda tidak memiliki izin untuk mengakses halaman ini.");
-    // Opsional: Redirect atau tampilkan pesan akses ditolak di template
-    // router.replace({ name: 'Forbidden' });
-    return; // Hentikan eksekusi onMounted
+    return;
   }
   isLoading.value = true;
   try {
@@ -743,12 +778,9 @@ onMounted(async () => {
 
   const nomor = route.params.nomor as string;
   if (isEditMode.value && nomor) {
-    // Panggil fungsi ini jika URL berisi nomor (mode edit)
     await loadDataForEdit(nomor);
   } else {
-    // Mode "Baru"
     addNewRow();
-    addNewStickerRow();
     isLoading.value = false;
   }
 });
@@ -758,10 +790,10 @@ onMounted(async () => {
   <PageLayout :title="pageTitle" desktop-mode icon="mdi-barcode-scan">
     <template #header-actions>
       <v-btn
-        v-if="canSave && !hasApprovalRights && !isApproved"
-        color="deep-purple-darken-1"
+        v-if="canSave && !isApproved"
         size="small"
-        prepend-icon="mdi-cart-plus"
+        prepend-icon="mdi-magnify"
+        class="btn-header-action"
         @click="openProductSearch(activeRowIndex)"
       >
         Cari Produk
@@ -770,264 +802,468 @@ onMounted(async () => {
         v-if="canSave"
         size="small"
         prepend-icon="mdi-content-save"
-        color="primary"
-        @click="save"
+        class="btn-primary-red"
         :loading="isSaving"
+        @click="save"
       >
         Simpan
       </v-btn>
-      <v-btn size="small" prepend-icon="mdi-refresh" @click="handleCancel">Batal</v-btn>
-      <v-btn size="small" prepend-icon="mdi-close" @click="handleClose">Tutup</v-btn>
+      <v-btn
+        size="small"
+        prepend-icon="mdi-refresh"
+        class="btn-header-action"
+        @click="handleCancel"
+      >
+        Batal
+      </v-btn>
+      <v-btn size="small" prepend-icon="mdi-close" class="btn-header-action" @click="handleClose">
+        Tutup
+      </v-btn>
     </template>
 
     <div class="form-grid-container">
+      <!-- Kolom Kiri: Informasi Dokumen & Status Approval -->
       <div class="left-column">
-        <div class="desktop-form-section header-section">
-          <v-row dense>
-            <v-col cols="12"
-              ><v-text-field
-                label="No. Pengajuan"
-                v-model="header.nomor"
-                readonly
-                filled
-                hide-details
-                density="compact"
-            /></v-col>
-            <v-col cols="12"
-              ><v-text-field
-                label="Tanggal"
-                v-model="header.tanggal"
-                type="date"
-                variant="outlined"
-                hide-details
-                density="compact"
-                :readonly="!canSave || isApproved"
-            /></v-col>
+        <div class="desktop-form-section header-section panel-card">
+          <div class="panel-heading">
+            <span>Dokumen Pengajuan</span>
+            <v-chip
+              size="x-small"
+              :color="isApproved ? 'success' : 'orange-darken-4'"
+              variant="tonal"
+              class="font-weight-bold"
+            >
+              {{ isApproved ? "Approved" : "Draft / Menunggu" }}
+            </v-chip>
+          </div>
+
+          <!-- Blok Info Baca-Saja (10.5) -->
+          <div class="kv-grid mb-3">
+            <div class="kv-box">
+              <span class="kv-label">No. Pengajuan</span>
+              <span class="kv-value doc-number">
+                {{ header.nomor || "Otomatis saat simpan" }}
+              </span>
+            </div>
+            <div class="kv-box">
+              <span class="kv-label">Cabang / Gudang</span>
+              <span class="kv-value">
+                {{ authStore.user?.cabang }} — {{ authStore.user?.cabangNama }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Field Tanggal -->
+          <v-text-field
+            v-model="header.tanggal"
+            label="Tanggal Pengajuan"
+            type="date"
+            variant="outlined"
+            density="compact"
+            hide-details
+            class="form-field"
+            :class="{ 'is-locked': !canSave || isApproved }"
+            :readonly="!canSave || isApproved"
+          />
+
+          <!-- Approval Box (khusus user hak approve) -->
+          <div v-if="hasApprovalRights" class="approval-box mt-3">
             <v-checkbox
-              v-if="hasApprovalRights"
               v-model="isApproved"
               :label="`Approved oleh: ${authStore.user?.kode}`"
+              color="red-darken-4"
               hide-details
               density="compact"
               :readonly="!canApprove"
             />
-          </v-row>
+          </div>
+
+          <!-- Indikator Kaos Induk Terpilih untuk Stiker -->
+          <div class="parent-kaos-card mt-3">
+            <div class="parent-card-title">Kaos Induk Terpilih (Stiker)</div>
+            <template v-if="selectedKaosItem.length > 0 && selectedKaosItem[0]?.kode">
+              <div class="parent-code">{{ selectedKaosItem[0].kode }}</div>
+              <div class="parent-name">
+                {{ selectedKaosItem[0].nama }} ({{ selectedKaosItem[0].ukuran }})
+              </div>
+            </template>
+            <div v-else class="parent-empty">
+              Centang 1 baris item kaos di tabel atas sebelum menambah stiker tambahan.
+            </div>
+          </div>
         </div>
       </div>
 
+      <!-- Kolom Kanan: Tabel Item Kaos, Tabel Stiker & Bar Total -->
       <div class="right-column">
-        <div class="desktop-form-section d-flex flex-column" style="min-height: 300px">
-          <div class="text-subtitle-1 font-weight-bold mb-2">Detail Item Pengajuan</div>
+        <!-- Tabel 1: Detail Item Pengajuan -->
+        <div class="desktop-form-section table-panel panel-kaos">
+          <div class="table-panel-header">
+            <span class="table-panel-title">Detail Item Pengajuan</span>
+            <div class="d-flex align-center ga-2">
+              <v-btn
+                v-if="canSave && !isApproved"
+                size="x-small"
+                prepend-icon="mdi-magnify"
+                class="btn-header-action"
+                @click="openProductSearch(activeRowIndex)"
+              >
+                Cari Produk
+              </v-btn>
+              <v-btn
+                v-if="canSave && !isApproved"
+                size="x-small"
+                prepend-icon="mdi-plus"
+                class="btn-header-action"
+                @click="addNewRow"
+              >
+                Tambah Baris
+              </v-btn>
+              <v-btn
+                size="x-small"
+                prepend-icon="mdi-sticker-plus-outline"
+                class="btn-header-action"
+                :disabled="
+                  selectedKaosItem.length === 0 ||
+                  !selectedKaosItem[0]?.kode ||
+                  isApproved ||
+                  !canSave
+                "
+                @click="addNewStickerRow"
+              >
+                Tambah Stiker
+              </v-btn>
+            </div>
+          </div>
+
           <div class="table-wrapper-scroll">
             <v-data-table
               v-model="selectedKaosItem"
               :headers="itemsHeaders"
               :items="items"
-              class="desktop-table header-browse-blue"
+              :loading="isLoading"
+              density="compact"
+              class="desktop-table detail-table-grid"
               fixed-header
               :items-per-page="-1"
+              hide-default-footer
               show-select
-              single-select
+              select-strategy="single"
               return-object
             >
-              <template v-slot:[`item.kode`]="{ item, index }">
-                <v-text-field
-                  v-model="item.kode"
-                  variant="underlined"
-                  placeholder="Cari produk..."
-                  :append-inner-icon="
-                    hasApprovalRights || isApproved || !canSave ? undefined : 'mdi-magnify'
-                  "
-                  @click:append-inner="openProductSearch(index)"
-                  @keydown="handleKodeKeydown($event, index)"
-                  :readonly="hasApprovalRights || isApproved || !canSave"
-                />
-              </template>
-              <template v-slot:[`item.jumlah`]="{ item }">
-                <v-text-field
-                  v-model.number="item.jumlah"
-                  type="number"
-                  variant="underlined"
-                  class="text-end"
-                  :readonly="hasApprovalRights || isApproved || !canSave"
-                />
-              </template>
-              <template v-slot:[`item.image`]="{ item }">
-                <v-img
-                  v-if="item.imageUrl"
-                  :src="getFullImageUrl(item.imageUrl)"
-                  height="50"
-                  width="50"
-                  aspect-ratio="1"
-                  class="mt-1"
-                  @click="openImage(item.imageUrl)"
-                  style="cursor: pointer; border: 1px solid #ddd"
-                  title="Klik untuk melihat gambar"
-                />
+              <template #item="{ item, index, internalItem, toggleSelect, isSelected }">
+                <tr :class="getRowTextColor(item)">
+                  <td class="text-center" style="width: 36px">
+                    <v-checkbox-btn
+                      :model-value="isSelected(internalItem)"
+                      :disabled="!item.kode"
+                      density="compact"
+                      color="red-darken-4"
+                      @click.stop="toggleSelect(internalItem)"
+                    />
+                  </td>
 
-                <v-btn
-                  v-else
-                  size="small"
-                  variant="outlined"
-                  prepend-icon="mdi-camera"
-                  @click="triggerFileUpload(item)"
-                  :loading="isUploading[item.id]"
-                  :disabled="!item.kode || isUploading[item.id]"
-                  title="Upload gambar (Simpan draft dulu)"
-                >
-                  Upload
-                </v-btn>
-              </template>
-              <template v-slot:[`item.harga`]="{ item }">
-                <v-text-field
-                  v-model.number="item.harga"
-                  type="number"
-                  variant="underlined"
-                  class="text-end"
-                  :readonly="hasApprovalRights || isApproved || !canSave"
-                />
-              </template>
-              <template v-slot:[`item.hargaDtf`]="{ item }">
-                <v-text-field
-                  :model-value="formatRupiah(item.hargaDtf)"
-                  variant="underlined"
-                  class="text-end"
-                  readonly
-                  filled
-                />
-              </template>
-              <template v-slot:[`item.jenis`]="{ item }">
-                <v-select
-                  v-model="item.jenis"
-                  :items="jenisRejectOptions"
-                  variant="underlined"
-                  density="compact"
-                  hide-details
-                  :readonly="hasApprovalRights || isApproved || !canSave"
-                />
-              </template>
-              <template v-slot:[`item.ket`]="{ item }">
-                <v-text-field
-                  v-model="item.ket"
-                  variant="underlined"
-                  :readonly="hasApprovalRights || isApproved || !canSave"
-                />
-              </template>
-              <template v-slot:[`item.diskon`]="{ item }">
-                <v-text-field
-                  v-model.number="item.diskon"
-                  type="number"
-                  variant="underlined"
-                  class="text-end"
-                  @update:model-value="handleDiskonChange(item)"
-                  :readonly="!canApprove"
-                />
-              </template>
-              <template v-slot:[`item.hargabaru`]="{ item }">
-                <v-text-field
-                  v-model.number="item.hargabaru"
-                  type="number"
-                  variant="underlined"
-                  class="text-end"
-                  @update:model-value="handleHargaBaruChange(item)"
-                  :readonly="!canApprove"
-                />
-              </template>
-              <template v-slot:[`item.actions`]="{ item }">
-                <v-btn
-                  v-if="item.kode"
-                  icon="mdi-delete"
-                  size="x-small"
-                  variant="text"
-                  color="error"
-                  @click="removeRow(item.id)"
-                />
-              </template>
-              <template #bottom>
-                <div class="pa-2 text-right">
-                  <v-btn
-                    size="small"
-                    @click="addNewStickerRow"
-                    prepend-icon="mdi-plus"
-                    :disabled="selectedKaosItem.length === 0"
-                  >
-                    Tambah Stiker
-                  </v-btn>
-                </div>
+                  <td>
+                    <v-text-field
+                      v-model="item.kode"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="F1 / Cari..."
+                      class="cell-input"
+                      :append-inner-icon="isApproved || !canSave ? undefined : 'mdi-magnify'"
+                      :readonly="isApproved || !canSave"
+                      @click:append-inner="openProductSearch(index)"
+                      @keydown="handleKodeKeydown($event, index)"
+                    />
+                  </td>
+
+                  <td>{{ item.nama }}</td>
+
+                  <td class="text-center">
+                    <span v-if="item.ukuran" class="size-tag">{{ item.ukuran }}</span>
+                  </td>
+
+                  <td class="text-center">
+                    <div v-if="item.imageUrl" class="d-flex justify-center py-1">
+                      <v-img
+                        :src="getFullImageUrl(item.imageUrl)"
+                        height="34"
+                        width="34"
+                        aspect-ratio="1"
+                        cover
+                        class="rounded thumb-img"
+                        title="Klik untuk memperbesar gambar"
+                        @click="openImage(item.imageUrl)"
+                      />
+                    </div>
+                    <v-btn
+                      v-else-if="item.kode"
+                      size="x-small"
+                      prepend-icon="mdi-camera"
+                      class="btn-header-action"
+                      :loading="isUploading[item.id]"
+                      :disabled="!item.kode || isUploading[item.id] || isApproved || !canSave"
+                      @click="triggerFileUpload(item)"
+                    >
+                      Upload
+                    </v-btn>
+                  </td>
+
+                  <td v-if="!hasApprovalRights" class="text-end tabular-num">
+                    {{ item.kode ? Number(item.stok || 0).toLocaleString("id-ID") : "" }}
+                  </td>
+
+                  <td class="text-end">
+                    <v-text-field
+                      v-if="item.kode"
+                      v-model.number="item.jumlah"
+                      type="number"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      class="cell-input cell-input-num"
+                      :readonly="hasApprovalRights || isApproved || !canSave"
+                      @focus="moveCursorToEnd"
+                      @click="moveCursorToEnd"
+                    />
+                  </td>
+
+                  <td class="text-end">
+                    <v-text-field
+                      v-if="item.kode"
+                      v-model.number="item.harga"
+                      type="number"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      class="cell-input cell-input-num"
+                      :readonly="hasApprovalRights || isApproved || !canSave"
+                      @focus="moveCursorToEnd"
+                      @click="moveCursorToEnd"
+                    />
+                  </td>
+
+                  <td class="text-end tabular-num font-weight-bold">
+                    {{ item.kode ? formatRupiah(item.hargaDtf) : "" }}
+                  </td>
+
+                  <td>
+                    <v-select
+                      v-if="item.kode"
+                      v-model="item.jenis"
+                      :items="jenisRejectOptions"
+                      item-title="label"
+                      item-value="value"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="Pilih..."
+                      class="cell-input"
+                      :readonly="hasApprovalRights || isApproved || !canSave"
+                    />
+                  </td>
+
+                  <td>
+                    <v-text-field
+                      v-if="item.kode"
+                      v-model="item.ket"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="Catatan..."
+                      class="cell-input"
+                      :readonly="hasApprovalRights || isApproved || !canSave"
+                    />
+                  </td>
+
+                  <template v-if="hasApprovalRights">
+                    <td class="text-end">
+                      <v-text-field
+                        v-if="item.kode"
+                        v-model.number="item.diskon"
+                        type="number"
+                        variant="underlined"
+                        density="compact"
+                        hide-details
+                        class="cell-input cell-input-num"
+                        :readonly="!canApprove"
+                        @focus="moveCursorToEnd"
+                        @click="moveCursorToEnd"
+                        @update:model-value="handleDiskonChange(item)"
+                      />
+                    </td>
+                    <td class="text-end">
+                      <v-text-field
+                        v-if="item.kode"
+                        v-model.number="item.hargabaru"
+                        type="number"
+                        variant="underlined"
+                        density="compact"
+                        hide-details
+                        class="cell-input cell-input-num"
+                        :readonly="!canApprove"
+                        @focus="moveCursorToEnd"
+                        @click="moveCursorToEnd"
+                        @update:model-value="handleHargaBaruChange(item)"
+                      />
+                    </td>
+                    <td class="tabular-num text-medium-emphasis">
+                      {{ item.kodebaru }}
+                    </td>
+                  </template>
+
+                  <td class="text-center">
+                    <v-btn
+                      v-if="item.kode && !isApproved && canSave"
+                      icon="mdi-delete-outline"
+                      size="x-small"
+                      variant="text"
+                      color="red-darken-4"
+                      title="Hapus baris"
+                      @click="removeRow(item.id)"
+                    />
+                  </td>
+                </tr>
               </template>
             </v-data-table>
           </div>
         </div>
 
-        <div class="desktop-form-section d-flex flex-column" style="min-height: 200px">
-          <div class="text-subtitle-1 font-weight-bold mb-2">Detail Stiker Tambahan</div>
+        <!-- Tabel 2: Detail Stiker Tambahan -->
+        <div class="desktop-form-section table-panel panel-sticker">
+          <div class="table-panel-header">
+            <span class="table-panel-title">Detail Stiker Tambahan</span>
+            <v-btn
+              size="x-small"
+              prepend-icon="mdi-plus"
+              class="btn-header-action"
+              :disabled="
+                selectedKaosItem.length === 0 ||
+                !selectedKaosItem[0]?.kode ||
+                isApproved ||
+                !canSave
+              "
+              @click="addNewStickerRow"
+            >
+              Tambah Stiker
+            </v-btn>
+          </div>
+
           <div class="table-wrapper-scroll">
             <v-data-table
               :headers="stickersHeaders"
               :items="stickers"
-              class="desktop-table flex-grow-1"
+              density="compact"
+              class="desktop-table detail-table-grid"
               fixed-header
               :items-per-page="-1"
+              hide-default-footer
             >
-              <template v-slot:[`item.kodes`]="{ item, index }">
-                <v-text-field
-                  v-model="item.kodes"
-                  variant="underlined"
-                  density="compact"
-                  hide-details
-                  placeholder="Cari stiker..."
-                  :append-inner-icon="hasApprovalRights ? undefined : 'mdi-magnify'"
-                  @click:append-inner="openStickerSearch(index)"
-                  @keydown.f1.prevent="openStickerSearch(index)"
-                  :readonly="hasApprovalRights"
-                />
-              </template>
-              <template v-slot:[`item.jumlah`]="{ item }">
-                <v-text-field
-                  v-model.number="item.jumlah"
-                  type="number"
-                  variant="underlined"
-                  density="compact"
-                  hide-details
-                  class="text-end"
-                  :readonly="hasApprovalRights"
-                />
-              </template>
-              <template v-slot:[`item.harga`]="{ item }">
-                <div class="text-end">{{ formatRupiah(item.harga) }}</div>
-              </template>
-              <template v-slot:[`item.actions`]="{ item }">
-                <v-btn
-                  v-if="item.kodes"
-                  icon="mdi-delete"
-                  size="x-small"
-                  variant="text"
-                  color="error"
-                  @click="removeStickerRow(item.id)"
-                />
-              </template>
-              <template #bottom>
-                <div class="pa-2 text-right">
-                  <v-btn
-                    size="small"
-                    @click="addNewStickerRow()"
-                    prepend-icon="mdi-plus"
-                    :disabled="selectedKaosItem.length === 0 || isApproved || !canSave"
-                    >Tambah Stiker</v-btn
-                  >
-                </div>
+              <template #item="{ item, index }">
+                <tr>
+                  <td class="tabular-num font-weight-bold">{{ item.kode }}</td>
+
+                  <td>
+                    <v-text-field
+                      v-model="item.kodes"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      placeholder="F1 / Cari stiker..."
+                      class="cell-input"
+                      :append-inner-icon="
+                        hasApprovalRights || isApproved ? undefined : 'mdi-magnify'
+                      "
+                      :readonly="hasApprovalRights || isApproved"
+                      @click:append-inner="openStickerSearch(index)"
+                      @keydown.f1.prevent="openStickerSearch(index)"
+                    />
+                  </td>
+
+                  <td>{{ item.nama }}</td>
+
+                  <td class="text-center">
+                    <span v-if="item.ukuran" class="size-tag">{{ item.ukuran }}</span>
+                  </td>
+
+                  <td v-if="!hasApprovalRights" class="text-end tabular-num">
+                    {{ item.kodes ? Number(item.stok || 0).toLocaleString("id-ID") : "" }}
+                  </td>
+
+                  <td class="text-end">
+                    <v-text-field
+                      v-if="item.kodes"
+                      v-model.number="item.jumlah"
+                      type="number"
+                      variant="underlined"
+                      density="compact"
+                      hide-details
+                      class="cell-input cell-input-num"
+                      :readonly="hasApprovalRights || isApproved"
+                      @focus="moveCursorToEnd"
+                      @click="moveCursorToEnd"
+                    />
+                  </td>
+
+                  <td class="text-end tabular-num">
+                    {{ item.kodes ? formatRupiah(item.harga) : "" }}
+                  </td>
+
+                  <td class="text-center">
+                    <v-btn
+                      v-if="item.kodes && !isApproved && canSave"
+                      icon="mdi-delete-outline"
+                      size="x-small"
+                      variant="text"
+                      color="red-darken-4"
+                      title="Hapus stiker"
+                      @click="removeStickerRow(item.id)"
+                    />
+                  </td>
+                </tr>
               </template>
             </v-data-table>
           </div>
         </div>
+
+        <!-- Ringkasan & Bar Grand Total (10.5.4) -->
+        <div class="summary-footer-bar">
+          <div class="summary-metrics">
+            <div class="sum-cell">
+              <span class="sum-label">Item Kaos</span>
+              <span class="sum-val tabular-num"
+                >{{ summary.skuKaos }} SKU ({{ summary.qtyKaos }} pcs)</span
+              >
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Stiker Tambahan</span>
+              <span class="sum-val tabular-num">{{ summary.qtyStiker }} pcs</span>
+            </div>
+            <div class="sum-cell">
+              <span class="sum-label">Total Harga DTF</span>
+              <span class="sum-val tabular-num">Rp {{ formatRupiah(summary.nilaiDtf) }}</span>
+            </div>
+          </div>
+
+          <div class="grand-total-box">
+            <span class="gt-label">
+              {{ hasApprovalRights ? "Grand Total Harga Baru" : "Grand Total Pengajuan" }}
+            </span>
+            <span class="gt-amount tabular-num">
+              Rp {{ formatRupiah(hasApprovalRights ? summary.nilaiBaru : summary.nilaiDtf) }}
+            </span>
+          </div>
+        </div>
       </div>
     </div>
+
     <input
-      type="file"
       ref="fileInputRef"
-      @change="onFileSelect"
+      type="file"
       style="display: none"
       accept="image/*"
+      @change="onFileSelect"
     />
 
     <ProductSidePanel
@@ -1036,6 +1272,7 @@ onMounted(async () => {
       :gudang="authStore.user?.cabang || ''"
       @products-added="onPanelProductsAdded"
     />
+
     <StickerSearchModal
       v-if="dialogs.stickerSearch"
       :gudang="authStore.user?.cabang || ''"
@@ -1043,55 +1280,91 @@ onMounted(async () => {
       @selected="onStickersSelected"
     />
 
+    <!-- Dialog Konfirmasi (10.5.1: judul merah tetap) -->
     <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
-        <v-card-text>{{ dialogConfirm.text }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn text @click="dialogConfirm.show = false">Batal</v-btn>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="white">mdi-help-circle-outline</v-icon>
+            <span>{{ dialogConfirm.title }}</span>
+          </div>
           <v-btn
-            color="primary"
-            variant="tonal"
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="dialogConfirm.show = false"
+          />
+        </div>
+        <v-card-text class="pa-4 confirm-body">{{ dialogConfirm.text }}</v-card-text>
+        <v-card-actions class="pa-3 confirm-actions">
+          <v-spacer />
+          <v-btn class="btn-header-action" size="small" @click="dialogConfirm.show = false">
+            Batal
+          </v-btn>
+          <v-btn
+            class="btn-primary-red"
+            size="small"
             @click="
               dialogConfirm.onConfirm();
               dialogConfirm.show = false;
             "
-            >Ya</v-btn
           >
+            Ya, Lanjutkan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
+    <!-- Dialog Pratinjau Gambar -->
     <v-dialog v-model="previewDialog.show" max-width="600px">
-      <v-card>
-        <v-img :src="previewDialog.url" max-height="80vh" contain />
-        <v-card-actions>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <span>Pratinjau Gambar Barang</span>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="previewDialog.show = false"
+          />
+        </div>
+        <v-card-text class="pa-3 bg-grey-lighten-4">
+          <v-img :src="previewDialog.url" max-height="72vh" contain />
+        </v-card-text>
+        <v-card-actions class="pa-3 confirm-actions">
           <v-spacer />
-          <v-btn color="primary" text @click="previewDialog.show = false">Tutup</v-btn>
+          <v-btn class="btn-header-action" size="small" @click="previewDialog.show = false">
+            Tutup
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="dialogPrintSuccess.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold text-success">
-          <v-icon start color="success">mdi-check-circle</v-icon>
-          Berhasil Disimpan
-        </v-card-title>
-        <v-card-text class="pt-4">
+    <!-- Dialog Konfirmasi Cetak A4 Setelah Simpan -->
+    <v-dialog v-model="dialogPrintSuccess.show" max-width="420px" persistent>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="confirm-title">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="white">mdi-check-circle-outline</v-icon>
+            <span>Berhasil Disimpan</span>
+          </div>
+        </div>
+        <v-card-text class="pa-4 confirm-body">
           Data Pengajuan Barcode <strong>{{ dialogPrintSuccess.nomor }}</strong> berhasil disimpan.
           <br /><br />
           Apakah Anda ingin mencetak Formulir (A4)?
         </v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn text @click="dialogPrintSuccess.onCancel">Tidak, Kembali</v-btn>
+        <v-card-actions class="pa-3 confirm-actions">
+          <v-spacer />
+          <v-btn class="btn-header-action" size="small" @click="dialogPrintSuccess.onCancel">
+            Tidak, Kembali
+          </v-btn>
           <v-btn
-            color="primary"
-            variant="tonal"
-            @click="dialogPrintSuccess.onConfirm"
+            class="btn-primary-red"
+            size="small"
             prepend-icon="mdi-printer"
+            @click="dialogPrintSuccess.onConfirm"
           >
             Ya, Cetak
           </v-btn>
@@ -1102,69 +1375,409 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* ==========================================================================
+   BAGIAN 10 DESIGN.md — APLIKASI RETAIL KAOSAN (INTERNAL)
+   ========================================================================== */
+
+/* 10.3 Override Tema Lokal */
+.form-grid-container,
+.dialog-card {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+
+/* 10.4 Tombol Header */
+.btn-primary-red {
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+.btn-primary-red,
+.btn-header-action {
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action:hover {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+.btn-primary-red:focus-visible,
+.btn-header-action:focus-visible {
+  outline: 2px solid #b71c1c;
+  outline-offset: 2px;
+}
+
+/* 10.5 & 10.5.4 Tata Letak Form Terkunci Satu Layar */
 .form-grid-container {
-  padding: 12px;
-  height: 100%;
   display: grid;
-  grid-template-columns: 350px 1fr;
-  /* Lebar kolom kiri 350px */
+  grid-template-columns: 330px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
+  height: calc(100vh - 64px - 32px);
+  padding: 12px;
+  overflow: hidden;
 }
 
 .left-column,
 .right-column {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  /* Jarak antara 2 tabel di kolom kanan */
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Panel Kolom Kiri */
+.left-column .panel-card {
+  background-color: rgb(var(--v-theme-surface)) !important;
+  border: 1px solid rgba(183, 28, 28, 0.18) !important;
+  border-radius: 10px !important;
+  padding: 12px !important;
+  overflow-y: auto;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.18);
+}
+
+/* Blok Info Baca-Saja (10.5) */
+.kv-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kv-box {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
+  border-left: 3px solid #b71c1c;
+}
+
+.kv-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.kv-value {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.kv-value.doc-number {
+  font-size: 13px;
+}
+
+/* 10.5.2 Field Outlined Bertema Merah */
+.form-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+
+.form-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.3;
+}
+
+.form-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.form-field.is-locked :deep(.v-field) {
+  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
+}
+
+.form-field.is-locked :deep(.v-field__outline) {
+  color: rgb(var(--v-theme-on-surface));
+  --v-field-border-opacity: 0.15;
+}
+
+.form-field :deep(.v-label),
+.form-field :deep(input) {
+  font-size: 11px !important;
+}
+
+.approval-box {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.04);
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+
+.approval-box :deep(.v-label) {
+  font-size: 11px !important;
+  font-weight: 700;
+}
+
+.parent-kaos-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border: 1px dashed rgba(183, 28, 28, 0.28);
+}
+
+.parent-card-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b71c1c;
+  margin-bottom: 3px;
+}
+
+.parent-code {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.parent-name {
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+}
+
+.parent-empty {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+/* Panel Tabel Kolom Kanan */
+.table-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 !important;
+  border: 1px solid rgba(183, 28, 28, 0.18) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  background-color: rgb(var(--v-theme-surface)) !important;
+}
+
+.panel-kaos {
+  flex: 1.35 1 0;
+}
+
+.panel-sticker {
+  flex: 0.85 1 0;
+}
+
+.table-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15);
+  flex-shrink: 0;
+}
+
+.table-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.table-wrapper-scroll {
+  overflow: auto;
+  flex: 1 1 0;
   min-height: 0;
 }
 
-.desktop-form-section {
+/* 10.4 Header Tabel Merah Datar Spesifisitas Tinggi */
+.desktop-table.detail-table-grid :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 36px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody td) {
+  font-size: 11px !important;
+  height: 30px !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:nth-child(even) td) {
+  background-color: rgba(183, 28, 28, 0.025);
+}
+
+.desktop-table.detail-table-grid :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* Peringatan Stok Kurang Memakai Amber (10.2) */
+:deep(tr.row-warning-amber td) {
+  background-color: rgba(178, 106, 0, 0.08) !important;
+  color: #b26a00 !important;
+  font-weight: 600;
+}
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.size-tag {
+  display: inline-block;
+  min-width: 26px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: rgba(var(--v-theme-on-surface), 0.06);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.thumb-img {
+  cursor: pointer;
+  border: 1px solid rgba(183, 28, 28, 0.25);
+}
+
+/* Input dalam sel tabel (underlined, tinggi 26px sesuai 10.5) */
+.cell-input :deep(.v-field) {
+  min-height: 26px !important;
+  height: 26px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+}
+
+/* Input dalam sel tabel (underlined, tinggi 26px sesuai 10.5) */
+.cell-input :deep(.v-field) {
+  min-height: 26px !important;
+  height: 26px !important;
+  align-items: center !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+}
+
+.cell-input :deep(.v-field__append-inner) {
+  padding-top: 0 !important;
+  align-items: center !important;
+  height: 26px !important;
+}
+
+.cell-input :deep(.v-field__append-inner .v-icon) {
+  font-size: 15px !important;
+  color: #b71c1c;
+}
+
+.cell-input :deep(input),
+.cell-input :deep(.v-select__selection-text) {
+  font-size: 11px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 4px !important;
+}
+
+.cell-input-num :deep(input) {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 10.5 & 10.5.4 Ringkasan & Bar Grand Total Merah Datar */
+.summary-footer-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+  border-radius: 10px;
+  background-color: rgba(183, 28, 28, 0.03);
+  overflow: hidden;
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(115px, 1fr));
+  gap: 8px;
+  padding: 8px 12px;
+  align-items: center;
+}
+
+.sum-cell {
   display: flex;
   flex-direction: column;
 }
 
-.right-column .desktop-form-section {
-  flex: 1;
-  /* Agar kedua bagian tabel mengisi ruang yang tersedia */
+.sum-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
 }
 
-.table-wrapper-scroll {
-  /* Mengaktifkan scroll horizontal dan vertikal */
-  overflow: auto;
-
-  /* Penting: 'flex-grow: 1' dan 'flex-basis: 0'
-    membuat wrapper ini mengisi sisa ruang
-    dan mengizinkannya menyusut/tumbuh.
-  */
-  flex-grow: 1;
-  flex-basis: 0;
-  min-height: 0;
-  /* Mencegah overflow aneh pada flex column */
+.sum-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
 }
 
-/* Memaksa semua sel tabel menjadi 1 baris */
-.desktop-table.nowrap-table :deep(td),
-.desktop-table.nowrap-table :deep(th) {
-  white-space: nowrap !important;
+.grand-total-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px 18px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  min-width: 310px;
 }
 
-.text-end :deep(input) {
-  text-align: right;
+.gt-label {
+  font-size: 13px;
+  font-weight: 700;
 }
 
-.desktop-table :deep(thead tr th) {
-  background-color: #0d47a1 !important;
-  /* Biru Tua */
-  color: #ffffff !important;
-  /* Teks Putih */
-  font-weight: bold !important;
-  text-transform: uppercase;
-  font-size: 11px !important;
-  height: 40px !important;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-bottom: none !important;
-  /* Supaya lebih rapi */
+.gt-amount {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+/* Dialog Konfirmasi (10.5.1: judul merah tetap) */
+.confirm-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.confirm-body {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.03);
 }
 </style>

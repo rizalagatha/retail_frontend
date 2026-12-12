@@ -1579,7 +1579,8 @@ onMounted(async () => {
     <template #header-actions>
       <v-btn
         size="small"
-        color="primary"
+        class="btn-primary-red"
+        variant="flat"
         @click="save"
         :loading="isSaving"
         prepend-icon="mdi-content-save"
@@ -1588,6 +1589,8 @@ onMounted(async () => {
       <v-btn
         v-if="!isEditMode"
         size="small"
+        class="btn-header-action"
+        variant="tonal"
         @click="
           showConfirmation(resetForm, 'Anda yakin ingin membatalkan? Semua isian akan dikosongkan.')
         "
@@ -1597,6 +1600,8 @@ onMounted(async () => {
       </v-btn>
       <v-btn
         size="small"
+        class="btn-header-action"
+        variant="tonal"
         @click="
           showConfirmation(
             cancel,
@@ -1614,15 +1619,24 @@ onMounted(async () => {
       <div class="left-column">
         <div class="desktop-form-section header-section">
           <v-row dense>
-            <v-col cols="6"
-              ><v-text-field
+            <v-col cols="12">
+              <div class="field-section-label">
+                <v-icon size="14" class="mr-1">mdi-file-document-outline</v-icon>
+                Dokumen & Jadwal
+              </div>
+            </v-col>
+
+            <v-col cols="6">
+              <v-text-field
                 label="Nomor"
                 :model-value="form.nomor || '<Otomatis>'"
                 readonly
                 variant="filled"
                 density="compact"
                 hide-details
-            /></v-col>
+                class="readonly-field nomor-field"
+              />
+            </v-col>
             <v-col cols="6">
               <v-text-field
                 label="Tanggal Transaksi"
@@ -1632,18 +1646,19 @@ onMounted(async () => {
                 density="compact"
                 hide-details
                 :readonly="isEditMode"
-                :class="{ 'field-readonly': isEditMode }"
+                :class="{ 'readonly-field': isEditMode }"
               />
             </v-col>
-            <v-col cols="6"
-              ><v-text-field
+            <v-col cols="6">
+              <v-text-field
                 label="Tgl Pengerjaan"
                 v-model="form.tglPengerjaan"
                 type="date"
                 variant="outlined"
                 density="compact"
                 hide-details
-            /></v-col>
+              />
+            </v-col>
             <v-col cols="6">
               <v-text-field
                 label="Dateline Customer (Wajib)"
@@ -1656,32 +1671,45 @@ onMounted(async () => {
                 :max="maxDatelineDate"
               />
             </v-col>
+
+            <v-col cols="12" class="mt-2">
+              <div class="field-section-label">
+                <v-icon size="14" class="mr-1">mdi-account-outline</v-icon>
+                Referensi SO & Customer
+              </div>
+            </v-col>
+
             <v-col cols="6">
               <v-text-field
                 label="Ambil dari Surat Pesanan (SO)"
                 readonly
-                prepend-inner-icon="mdi-magnify"
+                append-inner-icon="mdi-magnify"
                 placeholder="Klik untuk mencari..."
                 v-model="form.soNomor"
                 variant="outlined"
                 density="compact"
                 hide-details
+                class="search-field"
                 @click="openSoSearch"
+                @click:append-inner="openSoSearch"
               />
             </v-col>
-            <v-col cols="6"
-              ><v-text-field
+            <v-col cols="6">
+              <v-text-field
                 label="Sales"
                 :model-value="form.salesKode ? `${form.salesKode} - ${form.salesNama}` : ''"
                 readonly
                 @click="openSalesSearch"
                 @keydown.f1.prevent="openSalesSearch"
+                @click:append-inner="openSalesSearch"
                 variant="outlined"
                 density="compact"
                 hide-details
                 append-inner-icon="mdi-magnify"
                 placeholder="F1 atau klik..."
-            /></v-col>
+                class="search-field"
+              />
+            </v-col>
             <v-col cols="12">
               <v-text-field
                 label="Customer"
@@ -1690,35 +1718,46 @@ onMounted(async () => {
                 "
                 readonly
                 @click="openCustomerSearch"
+                @click:append-inner="openCustomerSearch"
                 variant="outlined"
                 density="compact"
                 hide-details
                 append-inner-icon="mdi-magnify"
                 placeholder="Klik untuk mencari..."
                 :disabled="!!form.soNomor"
-                :class="{ 'field-disabled': !!form.soNomor }"
+                :class="!!form.soNomor ? 'readonly-field field-disabled' : 'search-field'"
               />
             </v-col>
-            <v-col cols="6"
-              ><v-text-field
+            <v-col cols="6">
+              <v-text-field
                 label="Level"
                 :model-value="form.customerLevel"
                 readonly
-                filled
-                variant="outlined"
+                variant="filled"
                 density="compact"
                 hide-details
-            /></v-col>
-            <v-col cols="6"
-              ><v-text-field
+                class="readonly-field"
+              />
+            </v-col>
+            <v-col cols="6">
+              <v-text-field
                 label="Sisa Kuota"
                 :model-value="sisaKuota"
                 readonly
-                filled
-                variant="outlined"
+                variant="filled"
                 density="compact"
                 hide-details
-            /></v-col>
+                class="readonly-field nomor-field"
+              />
+            </v-col>
+
+            <v-col cols="12" class="mt-2">
+              <div class="field-section-label">
+                <v-icon size="14" class="mr-1">mdi-tshirt-crew-outline</v-icon>
+                Spesifikasi Order
+              </div>
+            </v-col>
+
             <v-col cols="8">
               <v-text-field
                 label="Jenis Order"
@@ -1728,11 +1767,13 @@ onMounted(async () => {
                 readonly
                 @click="openJenisOrderSearch()"
                 @keydown.f1.prevent="openJenisOrderSearch()"
+                @click:append-inner="openJenisOrderSearch()"
                 variant="outlined"
                 density="compact"
                 hide-details
                 append-inner-icon="mdi-magnify"
                 placeholder="F1 atau klik untuk mencari..."
+                class="search-field"
               />
             </v-col>
             <v-col cols="4">
@@ -1742,48 +1783,54 @@ onMounted(async () => {
                   form.jenisOrderKode === 'PL' ? hargaPerCmPoliflexInfo : form.hargaPerCm
                 "
                 readonly
-                filled
-                variant="outlined"
+                variant="filled"
                 density="compact"
                 hide-details
+                class="readonly-field"
               />
             </v-col>
-            <v-col cols="12"
-              ><v-text-field
+            <v-col cols="12">
+              <v-text-field
                 label="Nama DTF"
                 v-model="form.namaDtf"
                 variant="outlined"
                 density="compact"
                 hide-details
-            /></v-col>
-            <v-col cols="12"
-              ><v-text-field
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
                 label="Kain"
                 :model-value="form.kain"
                 @click="openJenisKainSearch"
                 @keydown.f1.prevent="openJenisKainSearch"
+                @click:append-inner="openJenisKainSearch"
                 variant="outlined"
                 density="compact"
                 hide-details
                 append-inner-icon="mdi-magnify"
                 placeholder="F1 atau klik..."
-            /></v-col>
-            <v-col cols="12"
-              ><v-text-field
+                class="search-field"
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
                 label="Finishing"
                 v-model="form.finishing"
                 variant="outlined"
                 density="compact"
                 hide-details
-            /></v-col>
-            <v-col cols="12"
-              ><v-text-field
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
                 label="Bag. Desain"
                 v-model="form.desain"
                 variant="outlined"
                 density="compact"
                 hide-details
-            /></v-col>
+              />
+            </v-col>
             <v-col cols="12">
               <v-text-field
                 label="Workshop"
@@ -1792,18 +1839,21 @@ onMounted(async () => {
                 "
                 @click="openWorkshopSearch"
                 @keydown.f1.prevent="openWorkshopSearch"
+                @click:append-inner="openWorkshopSearch"
                 variant="outlined"
                 density="compact"
                 hide-details
                 append-inner-icon="mdi-magnify"
                 placeholder="F1 atau klik..."
                 readonly
-                :class="{ 'field-disabled': form.jenisOrderKode === 'PL' }"
+                :class="
+                  form.jenisOrderKode === 'PL' ? 'readonly-field field-disabled' : 'search-field'
+                "
               />
             </v-col>
 
-            <!-- [BARU] Live DP Check -->
-            <v-col cols="12" v-if="form.soNomor">
+            <!-- Live DP Check -->
+            <v-col cols="12" v-if="form.soNomor" class="mt-2">
               <v-alert
                 density="compact"
                 variant="tonal"
@@ -1861,42 +1911,45 @@ onMounted(async () => {
           <!-- KOLOM KIRI: TABEL-TABEL -->
           <v-col cols="12" md="6">
             <!-- Tabel Ukuran Kaos -->
-            <div class="desktop-form-section mb-4">
-              <div class="d-flex align-center mb-2">
-                <span class="text-subtitle-2">Ukuran Kaos</span>
+            <div class="desktop-form-section section-card mb-4">
+              <div class="section-header-bar mb-2">
+                <span class="field-section-label mb-0 border-0 pb-0">
+                  <v-icon size="14" class="mr-1">mdi-ruler</v-icon>
+                  Ukuran Kaos
+                </span>
 
-                <v-spacer />
+                <div class="d-flex align-center">
+                  <v-btn
+                    icon="mdi-plus"
+                    size="x-small"
+                    variant="tonal"
+                    class="btn-header-action me-2"
+                    @click="addDetailUkuran"
+                    title="Tambah Ukuran Kaos"
+                  ></v-btn>
 
-                <!-- TOMBOL TAMBAH UKURAN -->
-                <v-btn
-                  icon="mdi-plus"
-                  size="x-small"
-                  variant="tonal"
-                  color="primary"
-                  class="me-2"
-                  @click="addDetailUkuran"
-                  title="Tambah Ukuran Kaos"
-                ></v-btn>
-
-                <v-text-field
-                  label="Total Jumlah"
-                  :model-value="totalJumlahKaos"
-                  readonly
-                  filled
-                  density="compact"
-                  hide-details
-                  style="max-width: 120px"
-                />
+                  <v-text-field
+                    label="Total Jumlah"
+                    :model-value="totalJumlahKaos"
+                    readonly
+                    variant="filled"
+                    density="compact"
+                    hide-details
+                    class="readonly-field nomor-field"
+                    style="max-width: 110px"
+                  />
+                </div>
               </div>
-              <v-table density="compact" class="desktop-table header-browse-blue">
+
+              <v-table density="compact" class="desktop-table">
                 <thead>
                   <tr>
                     <th style="width: 40px">#</th>
                     <th>Nama Barang</th>
                     <th>Ukuran</th>
-                    <th class="text-end" style="width: 60px">Jumlah</th>
-                    <th class="text-end" style="width: 60px">Harga/Pcs</th>
-                    <th style="width: 40px"></th>
+                    <th class="text-end" style="width: 65px">Jumlah</th>
+                    <th class="text-end" style="width: 75px">Harga/Pcs</th>
+                    <th style="width: 36px"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1960,34 +2013,37 @@ onMounted(async () => {
             </div>
 
             <!-- Tabel Titik Bordir/Cetak -->
-            <div class="desktop-form-section">
-              <div class="d-flex align-center mb-2">
-                <span class="text-subtitle-2">Titik Bordir/Cetak</span>
+            <div class="desktop-form-section section-card">
+              <div class="section-header-bar mb-2">
+                <span class="field-section-label mb-0 border-0 pb-0">
+                  <v-icon size="14" class="mr-1">mdi-crosshairs-gps</v-icon>
+                  Titik Bordir / Cetak
+                </span>
 
-                <v-spacer />
+                <div class="d-flex align-center">
+                  <v-btn
+                    icon="mdi-plus"
+                    size="x-small"
+                    variant="tonal"
+                    class="btn-header-action me-2"
+                    @click="addDetailTitik"
+                    title="Tambah Titik Cetak"
+                  ></v-btn>
 
-                <!-- TOMBOL TAMBAH TITIK CETAK -->
-                <v-btn
-                  icon="mdi-plus"
-                  size="x-small"
-                  variant="tonal"
-                  color="primary"
-                  class="me-2"
-                  @click="addDetailTitik"
-                  title="Tambah Titik Cetak"
-                ></v-btn>
-
-                <v-text-field
-                  label="Total Titik"
-                  :model-value="totalTitik"
-                  readonly
-                  filled
-                  density="compact"
-                  hide-details
-                  style="max-width: 120px"
-                />
+                  <v-text-field
+                    label="Total Titik"
+                    :model-value="totalTitik"
+                    readonly
+                    variant="filled"
+                    density="compact"
+                    hide-details
+                    class="readonly-field nomor-field"
+                    style="max-width: 110px"
+                  />
+                </div>
               </div>
-              <v-table density="compact" class="desktop-table header-browse-blue">
+
+              <v-table density="compact" class="desktop-table">
                 <thead>
                   <tr>
                     <th style="width: 40px">#</th>
@@ -1996,7 +2052,7 @@ onMounted(async () => {
                     <th v-if="form.jenisOrderKode === 'PL'" style="width: 140px">Warna</th>
                     <th class="text-end" style="width: 70px">P(cm)</th>
                     <th class="text-end" style="width: 70px">L(cm)</th>
-                    <th style="width: 40px"></th>
+                    <th style="width: 36px"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2072,120 +2128,80 @@ onMounted(async () => {
               </v-table>
             </div>
 
+            <!-- Box Kalkulasi Bordir / DTF / Poliflex -->
             <div
-              class="desktop-form-section mt-4"
+              class="desktop-form-section section-card mt-4"
               v-if="['BR', 'SD', 'PL'].includes(form.jenisOrderKode)"
             >
               <div class="perhitungan-box">
                 <v-row dense>
                   <!-- Bordir -->
                   <v-col cols="12" v-if="form.jenisOrderKode === 'BR'">
-                    <v-alert density="compact" variant="tonal" type="info" class="mb-2">
+                    <div class="field-section-label mb-2">
+                      <v-icon size="14" class="mr-1">mdi-calculator-variant-outline</v-icon>
                       Perhitungan Bordir
-                    </v-alert>
+                    </div>
 
-                    <v-text-field
-                      label="Luas Bordir /Cm² (Per Titik)"
-                      :model-value="totalLuasBordir"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Biaya /Cm²"
-                      :model-value="bordirMultiplier"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Total Harga Bordir"
-                      :model-value="totalHargaBordir"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                    />
+                    <div class="summary-line">
+                      <span>Luas Bordir /Cm² (Per Titik)</span>
+                      <span class="font-weight-bold">{{ totalLuasBordir }} cm²</span>
+                    </div>
+                    <div class="summary-line">
+                      <span>Biaya /Cm²</span>
+                      <span class="font-weight-bold"
+                        >Rp {{ bordirMultiplier.toLocaleString("id-ID") }}</span
+                      >
+                    </div>
+                    <div class="summary-line-netto">
+                      <span>Total Harga Bordir</span>
+                      <span>Rp {{ totalHargaBordir.toLocaleString("id-ID") }}</span>
+                    </div>
                   </v-col>
 
                   <!-- DTF -->
                   <v-col cols="12" v-if="form.jenisOrderKode === 'SD'">
-                    <v-alert density="compact" variant="tonal" type="info" class="mb-2">
+                    <div class="field-section-label mb-2">
+                      <v-icon size="14" class="mr-1">mdi-calculator-variant-outline</v-icon>
                       Perhitungan DTF
-                    </v-alert>
+                    </div>
 
-                    <v-text-field
-                      label="Luas DTF /Cm²"
-                      :model-value="totalLuasDtf"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Biaya /Cm²"
-                      :model-value="form.customerLevel === 'KORPORASI' ? 15 : 25"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Total Harga DTF"
-                      :model-value="totalHargaDtf"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                    />
+                    <div class="summary-line">
+                      <span>Luas DTF /Cm²</span>
+                      <span class="font-weight-bold">{{ totalLuasDtf }} cm²</span>
+                    </div>
+                    <div class="summary-line">
+                      <span>Biaya /Cm²</span>
+                      <span class="font-weight-bold"
+                        >Rp {{ form.customerLevel === "KORPORASI" ? 15 : 25 }}</span
+                      >
+                    </div>
+                    <div class="summary-line-netto">
+                      <span>Total Harga DTF</span>
+                      <span>Rp {{ totalHargaDtf.toLocaleString("id-ID") }}</span>
+                    </div>
                   </v-col>
 
-                  <!-- Poliflex (BARU) -->
+                  <!-- Poliflex -->
                   <v-col cols="12" v-if="form.jenisOrderKode === 'PL'">
-                    <v-alert density="compact" variant="tonal" type="info" class="mb-2">
+                    <div class="field-section-label mb-2">
+                      <v-icon size="14" class="mr-1">mdi-calculator-variant-outline</v-icon>
                       Perhitungan Poliflex
-                    </v-alert>
+                    </div>
 
-                    <v-text-field
-                      label="Total Luas Poliflex /Cm² (Semua Titik)"
-                      :model-value="totalLuasPoliflex"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Status Order"
-                      :model-value="
-                        totalJumlahKaos >= 10 ? 'Grosir (≥10 pcs)' : 'Reguler (<10 pcs)'
-                      "
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                      class="mb-2"
-                    />
-
-                    <v-text-field
-                      label="Total Harga Poliflex"
-                      :model-value="totalHargaPoliflex"
-                      readonly
-                      variant="filled"
-                      density="compact"
-                      hide-details
-                    />
+                    <div class="summary-line">
+                      <span>Total Luas Poliflex /Cm² (Semua Titik)</span>
+                      <span class="font-weight-bold">{{ totalLuasPoliflex }} cm²</span>
+                    </div>
+                    <div class="summary-line">
+                      <span>Status Order</span>
+                      <span class="font-weight-bold">{{
+                        totalJumlahKaos >= 10 ? "Grosir (≥10 pcs)" : "Reguler (<10 pcs)"
+                      }}</span>
+                    </div>
+                    <div class="summary-line-netto">
+                      <span>Total Harga Poliflex</span>
+                      <span>Rp {{ totalHargaPoliflex.toLocaleString("id-ID") }}</span>
+                    </div>
                   </v-col>
                 </v-row>
               </div>
@@ -2194,11 +2210,16 @@ onMounted(async () => {
 
           <!-- KOLOM KANAN: GAMBAR & KETERANGAN -->
           <v-col cols="12" md="6">
-            <div class="desktop-form-section mb-4">
+            <div class="desktop-form-section section-card mb-4">
+              <div class="field-section-label mb-3">
+                <v-icon size="14" class="mr-1">mdi-image-outline</v-icon>
+                Desain & Preview Gambar
+              </div>
+
               <div class="image-upload-section">
                 <div
                   v-if="isFromTrial && trialImageOptions.length > 0"
-                  class="mb-4 bg-blue-lighten-5 pa-3 rounded border border-info"
+                  class="mb-4 trial-banner pa-3 rounded"
                 >
                   <v-select
                     v-model="selectedTrialImage"
@@ -2210,10 +2231,9 @@ onMounted(async () => {
                     density="compact"
                     hide-details
                     prepend-inner-icon="mdi-history"
-                    color="primary"
                     bg-color="white"
                   />
-                  <div class="text-caption text-blue-darken-2 mt-2 d-flex align-start">
+                  <div class="text-caption text-red-darken-3 mt-2 d-flex align-start">
                     <v-icon size="small" class="me-1 mt-1">mdi-information-outline</v-icon>
                     <span
                       >Gambar yang dipilih akan disalin menjadi gambar SO Riil. Anda tetap bisa
@@ -2290,7 +2310,7 @@ onMounted(async () => {
 
                   <div
                     v-else
-                    class="border rounded d-flex align-center justify-center bg-grey-lighten-4"
+                    class="image-empty-box rounded d-flex align-center justify-center"
                     style="height: 200px"
                   >
                     <div class="text-center text-grey">
@@ -2309,7 +2329,11 @@ onMounted(async () => {
             </div>
 
             <!-- Keterangan di bawah gambar -->
-            <div class="desktop-form-section">
+            <div class="desktop-form-section section-card">
+              <div class="field-section-label mb-2">
+                <v-icon size="14" class="mr-1">mdi-text-box-outline</v-icon>
+                Catatan & Keterangan
+              </div>
               <v-textarea
                 label="Keterangan"
                 v-model="form.keterangan"
@@ -2378,8 +2402,8 @@ onMounted(async () => {
 
     <!-- Fullscreen Image Modal -->
     <v-dialog v-model="isImageFullscreenVisible" max-width="90vw">
-      <v-card>
-        <v-toolbar density="compact" color="primary" dark>
+      <v-card class="confirm-card">
+        <v-toolbar density="compact" class="btn-primary-red" dark>
           <v-toolbar-title>
             <v-icon start>mdi-image</v-icon>
             Preview Gambar - {{ form.nomor || "SO Baru" }}
@@ -2412,7 +2436,7 @@ onMounted(async () => {
             </v-chip>
           </div>
           <v-btn
-            color="primary"
+            class="btn-header-action"
             @click="isImageFullscreenVisible = false"
             prepend-icon="mdi-close"
             variant="tonal"
@@ -2425,7 +2449,7 @@ onMounted(async () => {
 
     <!-- Confirmation Dialog -->
     <v-dialog v-model="isConfirmDialogVisible" max-width="400px" persistent>
-      <v-card>
+      <v-card class="confirm-card">
         <v-card-title class="text-h6 font-weight-bold"> Konfirmasi </v-card-title>
         <v-card-text>
           {{ confirmText }}
@@ -2433,7 +2457,7 @@ onMounted(async () => {
         <v-card-actions>
           <v-spacer></v-spacer>
           <v-btn color="grey-darken-1" variant="text" @click="closeConfirmDialog"> Tidak </v-btn>
-          <v-btn color="primary" variant="tonal" @click="executePendingAction">
+          <v-btn color="red-darken-2" variant="tonal" @click="executePendingAction">
             Ya, Lanjutkan
           </v-btn>
         </v-card-actions>
@@ -2441,7 +2465,7 @@ onMounted(async () => {
     </v-dialog>
 
     <v-dialog v-model="isPrintConfirmVisible" max-width="400px" persistent>
-      <v-card>
+      <v-card class="confirm-card">
         <v-card-title class="text-h6 font-weight-bold"> Simpan Berhasil </v-card-title>
         <v-card-text>
           SO DTF {{ printConfirmNomor }} berhasil disimpan. <br /><br />
@@ -2452,7 +2476,7 @@ onMounted(async () => {
           <v-btn color="grey-darken-1" variant="text" @click="handlePrintCancel">
             Tidak, Kembali
           </v-btn>
-          <v-btn color="primary" variant="tonal" @click="handlePrintConfirm"> Ya, Cetak </v-btn>
+          <v-btn color="red-darken-2" variant="flat" @click="handlePrintConfirm"> Ya, Cetak </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -2460,16 +2484,129 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.image-notes-section {
-  flex-shrink: 0;
+/* ══════════════ TEMA MERAH KAOSAN RETAIL ══════════════ */
+.form-grid-container {
+  --v-theme-primary: 183, 28, 28;
+  background-color: rgba(183, 28, 28, 0.05);
+  border-radius: 8px;
 }
 
-.text-end :deep(input) {
-  text-align: right;
+/* ══════════════ TOMBOL HEADER ══════════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+/* ══════════════ CARD & PANEL ══════════════ */
+.left-column .desktop-form-section.header-section {
+  background-color: rgba(183, 28, 28, 0.04);
+  border: 1px solid rgba(183, 28, 28, 0.15);
+  border-left: 4px solid #b71c1c;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.desktop-form-section.section-card {
+  background-color: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(183, 28, 28, 0.15);
+  border-left: 4px solid #b71c1c;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.section-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1.5px solid rgba(183, 28, 28, 0.2);
+  padding-bottom: 6px;
+}
+
+.field-section-label {
+  display: flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #b71c1c;
+  border-bottom: 1.5px solid rgba(183, 28, 28, 0.2);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+
+/* ══════════════ INPUT & TYPOGRAPHY ══════════════ */
+.desktop-form-section :deep(.v-label) {
+  font-size: 11px !important;
+}
+
+.desktop-form-section :deep(input) {
+  font-size: 12px !important;
+}
+
+.desktop-form-section :deep(.v-field--variant-outlined) {
+  background-color: rgba(255, 255, 255, 0.75);
+  border-radius: 4px;
+}
+
+.desktop-form-section :deep(.v-field--focused .v-field__outline) {
+  color: #b71c1c !important;
+}
+
+/* ══════════════ SEARCH FIELD: IKON JADI KOTAK MERAH ══════════════ */
+.search-field :deep(.v-field) {
+  cursor: pointer;
+}
+
+.search-field :deep(.v-field__append-inner .v-icon) {
+  font-size: 16px;
+  color: #ffffff;
+  opacity: 1;
+  background-color: #b71c1c;
+  border-radius: 6px;
+  padding: 5px;
+  width: 24px;
+  height: 24px;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.search-field:hover :deep(.v-field__append-inner .v-icon) {
+  background-color: #8e0000;
+  transform: scale(1.05);
+}
+
+/* ══════════════ READONLY & NOMOR ══════════════ */
+.readonly-field :deep(.v-field) {
+  background-color: rgba(0, 0, 0, 0.025) !important;
+  box-shadow: none !important;
+}
+
+.readonly-field :deep(input) {
+  color: rgba(0, 0, 0, 0.72) !important;
+  font-weight: 500;
+}
+
+.nomor-field :deep(input) {
+  font-weight: 800 !important;
+  color: #b71c1c !important;
+  letter-spacing: 0.3px;
 }
 
 .field-disabled {
-  background-color: rgba(var(--v-theme-on-surface), 0.04);
   pointer-events: none;
 }
 
@@ -2481,20 +2618,86 @@ onMounted(async () => {
   color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
-.cursor-pointer {
-  cursor: pointer;
-  transition: opacity 0.2s;
+.text-end :deep(input) {
+  text-align: right;
 }
 
-.cursor-pointer:hover {
-  opacity: 0.9;
+/* ══════════════ TABEL MERAH GRADIEN ══════════════ */
+.desktop-table {
+  font-size: 11px !important;
+  border: 1px solid rgba(183, 28, 28, 0.15);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.desktop-table :deep(thead tr th) {
+  background: linear-gradient(180deg, #b71c1c 0%, #9a1515 100%) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  font-size: 11px !important;
+  text-transform: uppercase;
+  height: 36px !important;
+  padding: 0 8px !important;
+  border-bottom: none !important;
+}
+
+.desktop-table :deep(td) {
+  padding: 0 8px !important;
+  height: 32px !important;
+}
+
+.desktop-table :deep(input) {
+  font-size: 11px !important;
+}
+
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+
+.desktop-table :deep(.v-combobox .v-field__input) {
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* ══════════════ RINGKASAN KALKULASI (BORDIR / DTF / POLYFLEX) ══════════════ */
+.summary-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 4px;
+  font-size: 12px;
+  border-bottom: 1px dashed rgba(183, 28, 28, 0.18);
+}
+
+.summary-line-netto {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 900;
+  color: #ffffff;
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%);
+  box-shadow: 0 2px 8px rgba(183, 28, 28, 0.3);
+}
+
+/* ══════════════ GAMBAR & PREVIEW ══════════════ */
+.trial-banner {
+  background-color: rgba(183, 28, 28, 0.06);
+  border: 1px solid rgba(183, 28, 28, 0.25);
 }
 
 .image-upload-section {
   background-color: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border: 1px solid rgba(183, 28, 28, 0.15);
   border-radius: 8px;
-  padding: 16px;
+  padding: 12px;
 }
 
 .image-preview-container {
@@ -2511,13 +2714,9 @@ onMounted(async () => {
   transform: scale(1.01);
 }
 
-.image-preview-container .bg-grey-lighten-4 {
-  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
-  color: rgba(var(--v-theme-on-surface), 0.6);
-}
-
-:deep(.bg-grey-lighten-4) {
-  background-color: rgb(var(--v-theme-background)) !important;
+.image-empty-box {
+  background-color: rgba(183, 28, 28, 0.03);
+  border: 1.5px dashed rgba(183, 28, 28, 0.25);
 }
 
 .cursor-pointer {
@@ -2529,28 +2728,8 @@ onMounted(async () => {
   opacity: 0.9;
 }
 
-.perhitungan-box.compact {
-  max-width: 260px;
-  margin: 0 auto;
-  padding: 12px;
-  border-radius: 12px;
-
-  background-color: rgba(var(--v-theme-primary), 0.08);
-  border: 1px solid rgba(var(--v-theme-primary), 0.25);
-}
-
-.perhitungan-box.compact .v-text-field {
-  max-width: 200px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.desktop-form-section {
-  background-color: rgb(var(--v-theme-surface));
-}
-
-.desktop-table :deep(.v-combobox .v-field__input) {
-  white-space: nowrap;
-  overflow: visible;
+/* ══════════════ DIALOG ══════════════ */
+.confirm-card {
+  border-left: 4px solid #b71c1c;
 }
 </style>
